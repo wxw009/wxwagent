@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"gitee.com/wxw999000/wxwAgent/internal/agent"
-	"gitee.com/wxw999000/wxwAgent/internal/config"
+	"gitee.com/wxw999000/wxwagent/internal/agent"
+	"gitee.com/wxw999000/wxwagent/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -17,8 +17,8 @@ func init() {
 
 var rootCmd = &cobra.Command{
 	Use:   "wxwagent",
-	Short: "wxwAgent - 一个交互式 AI Agent CLI 工具",
-	Long: `wxwAgent 是一个命令行交互式 Agent 工具，
+	Short: "wxwagent - 一个交互式 AI Agent CLI 工具",
+	Long: `wxwagent 是一个命令行交互式 Agent 工具，
 你可以通过自然语言与 Agent 对话，完成代码编写、文件操作、任务执行等任务。`,
 	RunE: runInteractive,
 }
@@ -28,7 +28,7 @@ func Execute() error {
 }
 
 func runInteractive(cmd *cobra.Command, args []string) error {
-	fmt.Println("欢迎使用 wxwAgent!")
+	fmt.Println("欢迎使用 wxwagent!")
 	fmt.Println("输入你的需求，或输入 /help 查看可用命令，/exit 退出。")
 	fmt.Println()
 
@@ -36,7 +36,7 @@ func runInteractive(cmd *cobra.Command, args []string) error {
 	reader := bufio.NewReader(os.Stdin)
 
 	for {
-		fmt.Print("wxwAgent> ")
+		fmt.Print("wxwagent> ")
 		input, err := reader.ReadString('\n')
 		if err != nil {
 			return err

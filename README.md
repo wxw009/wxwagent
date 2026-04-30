@@ -1,4 +1,4 @@
-# wxwAgent
+# wxwagent
 
 一个交互式 AI Agent CLI 工具，灵感来源于 Claude Code。
 
@@ -24,7 +24,7 @@ go build -o wxwagent ./cmd/wxwagent
 启动后进入交互模式：
 
 ```
-wxwAgent> 帮我写一个 hello world 程序
+wxwagent> 帮我写一个 hello world 程序
 ```
 
 内置命令：

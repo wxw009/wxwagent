@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"gitee.com/wxw999000/wxwAgent/internal/cli"
+	"gitee.com/wxw999000/wxwagent/internal/cli"
 )
 
 func main() {

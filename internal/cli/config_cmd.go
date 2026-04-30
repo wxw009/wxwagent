@@ -3,14 +3,14 @@ package cli
 import (
 	"fmt"
 
-	"gitee.com/wxw999000/wxwAgent/internal/config"
+	"gitee.com/wxw999000/wxwagent/internal/config"
 	"github.com/spf13/cobra"
 )
 
 var configCmd = &cobra.Command{
 	Use:   "config",
-	Short: "管理 wxwAgent 配置",
-	Long:  `通过 CLI 查看和修改配置文件（存储在 ~/wxwAgent/config.json）。`,
+	Short: "管理 wxwagent 配置",
+	Long:  `通过 CLI 查看和修改配置文件（存储在 ~/.wxwagent/config.json）。`,
 }
 
 var configSetCmd = &cobra.Command{

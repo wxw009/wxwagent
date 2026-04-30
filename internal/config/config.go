@@ -19,7 +19,7 @@ func configDir() string {
 	if err != nil {
 		home = "."
 	}
-	return filepath.Join(home, ".wxwAgent")
+	return filepath.Join(home, ".wxwagent")
 }
 
 func configFile() string {
