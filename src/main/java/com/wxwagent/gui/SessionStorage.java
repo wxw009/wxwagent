@@ -19,7 +19,6 @@ import java.util.stream.Stream;
 @Log
 public class SessionStorage {
     private static final Pattern KV_PATTERN = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
-    private static final Pattern ROLE_PATTERN = Pattern.compile("\"role\"\\s*:\\s*\"(USER|AGENT|SYSTEM)\"");
 
     /** 获取会话存储目录路径。 */
     private static Path sessionsDir() {

@@ -264,9 +264,7 @@ public class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(this, "已经是新会话", "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        String name = "新会话";
-        Session session = new Session(name);
-        currentSession = session;
+        currentSession = new Session("新会话");
         refreshChat();
 
         appendSystemMessage("欢迎使用 wxwagent!");
@@ -382,7 +380,7 @@ public class MainFrame extends JFrame {
 
         Message userMsg = new Message(MessageRole.USER, input, time);
         currentSession.addMessage(userMsg);
-        appendMessage(userMsg);
+        appendMessage();
 
         SessionStorage.save(currentSession);
 
@@ -405,7 +403,7 @@ public class MainFrame extends JFrame {
                     if (currentStreamingMessage == null) {
                         currentStreamingMessage = new Message(MessageRole.AGENT, streamingContent.toString(), respTime);
                         currentSession.addMessage(currentStreamingMessage);
-                        appendMessage(currentStreamingMessage);
+                        appendMessage();
                     } else {
                         currentStreamingMessage.setContent(streamingContent.toString());
                         refreshChat();
@@ -420,7 +418,7 @@ public class MainFrame extends JFrame {
                         removeLoadingMessage();
                         Message emptyMsg = new Message(MessageRole.AGENT, "（API 未返回有效内容，请检查协议和模型配置是否正确）", respTime);
                         currentSession.addMessage(emptyMsg);
-                        appendMessage(emptyMsg);
+                        appendMessage();
                     }
                     currentStreamingMessage = null;
                     streamingContent.setLength(0);
@@ -436,7 +434,7 @@ public class MainFrame extends JFrame {
                     removeLoadingMessage();
                     Message errMsg = new Message(MessageRole.AGENT, error, respTime);
                     currentSession.addMessage(errMsg);
-                    appendMessage(errMsg);
+                    appendMessage();
                     currentStreamingMessage = null;
                     streamingContent.setLength(0);
                     SessionStorage.save(currentSession);
@@ -447,7 +445,7 @@ public class MainFrame extends JFrame {
     }
 
     /** 在聊天区域追加一条消息（HTML 渲染）。 */
-    private void appendMessage(Message msg) {
+    private void appendMessage() {
         refreshChat();
     }
 
@@ -510,7 +508,7 @@ public class MainFrame extends JFrame {
         String time = LocalDateTime.now().format(TIME_FORMATTER);
         Message systemMsg = new Message(MessageRole.SYSTEM, msg, time);
         currentSession.addMessage(systemMsg);
-        appendMessage(systemMsg);
+        appendMessage();
     }
 
     /** 在聊天区域显示"正在思考..."的临时提示。 */
@@ -518,7 +516,7 @@ public class MainFrame extends JFrame {
         String time = LocalDateTime.now().format(TIME_FORMATTER);
         Message loadingMsg = new Message(MessageRole.SYSTEM, "正在思考...", time);
         currentSession.addMessage(loadingMsg);
-        appendMessage(loadingMsg);
+        appendMessage();
     }
 
     /** 移除聊天区域中的"正在思考..."临时提示。 */
@@ -592,27 +590,6 @@ public class MainFrame extends JFrame {
         JOptionPane.showMessageDialog(this, scrollPane, "使用帮助", JOptionPane.INFORMATION_MESSAGE);
     }
 
-    /** 在聊天区域显示当前配置信息。 */
-    private void viewConfig() {
-        appendSystemMessage("当前配置:");
-        appendSystemMessage("workspace = " + config.getWorkspace());
-        ModelConfig active = config.getActiveModelConfig();
-        if (active != null) {
-            appendSystemMessage("当前模型: " + active.getName());
-            appendSystemMessage("  protocol = " + active.getProtocol());
-            appendSystemMessage("  model = " + active.getModel());
-            appendSystemMessage("  api_key = " + mask(active.getApiKey()));
-            appendSystemMessage("  base_url = " + active.getBaseUrl());
-        } else {
-            appendSystemMessage("当前模型: (未设置)");
-        }
-        appendSystemMessage("所有模型配置:");
-        for (ModelConfig mc : config.getModels()) {
-            String mark = mc.getName().equals(config.getActiveModel()) ? " [*]" : "";
-            appendSystemMessage("  " + mc.getName() + " (" + mc.getProtocol() + ")" + mark);
-        }
-    }
-
     /** 打开配置对话框，保存成功后重新加载配置并刷新模型菜单和状态栏。 */
     private void showConfigDialog() {
         ConfigDialog dialog = new ConfigDialog(this, config);
@@ -633,17 +610,6 @@ public class MainFrame extends JFrame {
         };
     }
 
-    /** 对敏感字符串进行脱敏显示。 */
-    private static String mask(String s) {
-        if (s == null || s.isEmpty()) {
-            return "(empty)";
-        }
-        if (s.length() <= 4) {
-            return "****";
-        }
-        return s.substring(0, 2) + "****" + s.substring(s.length() - 2);
-    }
-
     /** 消息角色枚举。 */
     enum MessageRole { USER, AGENT, SYSTEM }
 
@@ -656,9 +622,6 @@ public class MainFrame extends JFrame {
         private String content;
         private final String time;
 
-        public Message(MessageRole role, String content) {
-            this(role, content, null);
-        }
     }
 
     /** 会话实体，包含名称、消息列表和持久化信息。 */
@@ -674,10 +637,6 @@ public class MainFrame extends JFrame {
             this.messages = new ArrayList<>();
             this.fileId = null;
             this.createdAt = java.time.LocalDateTime.now().toString();
-        }
-
-        public Session(String name, String fileId) {
-            this(name, fileId, null);
         }
 
         public Session(String name, String fileId, String createdAt) {
