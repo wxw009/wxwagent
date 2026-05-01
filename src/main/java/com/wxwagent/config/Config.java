@@ -112,11 +112,13 @@ public class Config {
                         String model = extractString(obj, "model");
                         String apiKey = extractString(obj, "apiKey");
                         String baseUrl = extractString(obj, "baseUrl");
+                        Boolean stream = extractBoolean(obj, "stream");
                         if (name != null) mc.setName(name);
                         if (protocol != null) mc.setProtocol(Protocol.fromString(protocol));
                         if (model != null) mc.setModel(model);
                         if (apiKey != null) mc.setApiKey(apiKey);
                         if (baseUrl != null) mc.setBaseUrl(baseUrl);
+                        if (stream != null) mc.setStream(stream);
                         cfg.models.add(mc);
                     }
                 }
@@ -184,7 +186,8 @@ public class Config {
             sb.append("      \"protocol\": \"").append(escapeJson(mc.getProtocol().name().toLowerCase())).append("\",\n");
             sb.append("      \"model\": \"").append(escapeJson(mc.getModel())).append("\",\n");
             sb.append("      \"apiKey\": \"").append(escapeJson(mc.getApiKey())).append("\",\n");
-            sb.append("      \"baseUrl\": \"").append(escapeJson(mc.getBaseUrl())).append("\"\n");
+            sb.append("      \"baseUrl\": \"").append(escapeJson(mc.getBaseUrl())).append("\",\n");
+            sb.append("      \"stream\": ").append(mc.isStream()).append("\n");
             sb.append("    }");
             if (i < models.size() - 1) {
                 sb.append(",");
@@ -222,6 +225,16 @@ public class Config {
         Matcher m = p.matcher(content);
         if (m.find()) {
             return m.group(1);
+        }
+        return null;
+    }
+
+    /** 从 JSON 字符串中提取指定 key 的布尔值。 */
+    private static Boolean extractBoolean(String content, String key) {
+        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*(true|false)");
+        Matcher m = p.matcher(content);
+        if (m.find()) {
+            return Boolean.parseBoolean(m.group(1));
         }
         return null;
     }

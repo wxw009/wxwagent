@@ -38,6 +38,7 @@ public class ConfigDialog extends JDialog {
     private JTextField modelField;
     private JTextField apiKeyField;
     private JTextField baseUrlField;
+    private JCheckBox streamCheck;
     private JButton testButton;
 
     private boolean saved = false;
@@ -112,6 +113,7 @@ public class ConfigDialog extends JDialog {
         modelField = new JTextField(20);
         apiKeyField = new JTextField(20);
         baseUrlField = new JTextField(20);
+        streamCheck = new JCheckBox("流式输出");
 
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBorder(BorderFactory.createTitledBorder("配置详情"));
@@ -124,19 +126,20 @@ public class ConfigDialog extends JDialog {
         addRow(panel, gbc, 2, "模型名称:", modelField);
         addRow(panel, gbc, 3, "API Key:", apiKeyField);
         addRow(panel, gbc, 4, "Base URL:", baseUrlField);
+        addRow(panel, gbc, 5, "流式输出:", streamCheck);
 
         testButton = new JButton("检测连通");
         testButton.addActionListener(e -> testConnection());
 
         gbc.gridx = 0;
-        gbc.gridy = 5;
+        gbc.gridy = 6;
         gbc.gridwidth = 2;
         gbc.weighty = 0;
         gbc.fill = GridBagConstraints.NONE;
         gbc.anchor = GridBagConstraints.WEST;
         panel.add(testButton, gbc);
 
-        gbc.gridy = 6;
+        gbc.gridy = 7;
         gbc.weighty = 1;
         gbc.fill = GridBagConstraints.BOTH;
         panel.add(new JLabel(), gbc);
@@ -178,6 +181,7 @@ public class ConfigDialog extends JDialog {
             modelField.setText(mc.getModel());
             apiKeyField.setText(mc.getApiKey());
             baseUrlField.setText(mc.getBaseUrl());
+            streamCheck.setSelected(mc.isStream());
         }
         updateFormState();
     }
@@ -190,6 +194,7 @@ public class ConfigDialog extends JDialog {
             selectedModel.setModel(modelField.getText().trim());
             selectedModel.setApiKey(apiKeyField.getText().trim());
             selectedModel.setBaseUrl(baseUrlField.getText().trim());
+            selectedModel.setStream(streamCheck.isSelected());
             int idx = modelList.indexOf(selectedModel);
             if (idx >= 0) {
                 nameListModel.set(idx, selectedModel.getName());
@@ -206,7 +211,9 @@ public class ConfigDialog extends JDialog {
             num++;
             name = "新配置 " + num;
         }
-        ModelConfig mc = new ModelConfig(name, Protocol.OPENAI, "", "", "");
+        ModelConfig mc = new ModelConfig();
+        mc.setName(name);
+        mc.setProtocol(Protocol.OPENAI);
         modelList.add(mc);
         nameListModel.addElement(name);
         nameList.setSelectedIndex(modelList.size() - 1);
@@ -236,6 +243,7 @@ public class ConfigDialog extends JDialog {
             modelField.setText("");
             apiKeyField.setText("");
             baseUrlField.setText("");
+            streamCheck.setSelected(true);
             updateFormState();
         }
     }
@@ -248,6 +256,7 @@ public class ConfigDialog extends JDialog {
         modelField.setEnabled(enabled);
         apiKeyField.setEnabled(enabled);
         baseUrlField.setEnabled(enabled);
+        streamCheck.setEnabled(enabled);
         testButton.setEnabled(enabled);
     }
 

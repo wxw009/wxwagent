@@ -9,6 +9,8 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.java.Log;
+import org.commonmark.Extension;
+import org.commonmark.ext.gfm.tables.TablesExtension;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
 
@@ -42,14 +44,29 @@ public class MainFrame extends JFrame {
     private JTextField inputField;
     private JButton sendButton;
     private JMenu modelMenu;
+    private JLabel statusLabel;
 
     private volatile boolean isWaiting = false;
-    private final Parser mdParser = Parser.builder().build();
-    private final HtmlRenderer mdRenderer = HtmlRenderer.builder().build();
+    private final StringBuilder streamingContent = new StringBuilder();
+    private Message currentStreamingMessage = null;
+    private final List<Extension> mdExtensions = List.of(TablesExtension.create());
+    private final Parser mdParser = Parser.builder().extensions(mdExtensions).build();
+    private final HtmlRenderer mdRenderer = HtmlRenderer.builder().extensions(mdExtensions).build();
 
-    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     public MainFrame() {
+        Font globalFont = new Font("Dialog", Font.PLAIN, 14);
+        UIManager.put("Label.font", globalFont);
+        UIManager.put("Button.font", globalFont);
+        UIManager.put("TextField.font", globalFont);
+        UIManager.put("TextPane.font", globalFont);
+        UIManager.put("List.font", globalFont);
+        UIManager.put("Menu.font", globalFont);
+        UIManager.put("MenuItem.font", globalFont);
+        UIManager.put("CheckBoxMenuItem.font", globalFont);
+        UIManager.put("TitledBorder.font", globalFont);
+
         agent = new Agent();
         config = Config.load();
         sessions = new ArrayList<>();
@@ -62,12 +79,10 @@ public class MainFrame extends JFrame {
 
         setJMenuBar(createMenuBar());
         add(createMainPanel(), BorderLayout.CENTER);
+        updateStatusLabel();
 
         loadHistorySessions();
         createNewSession();
-
-        appendSystemMessage("欢迎使用 wxwagent!");
-        appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。");
     }
 
     /** 创建顶部菜单栏。 */
@@ -138,17 +153,21 @@ public class MainFrame extends JFrame {
 
         chatPane = new JTextPane();
         chatPane.setEditable(false);
+        chatPane.setCaret(new javax.swing.text.DefaultCaret() {
+            @Override
+            public void paint(Graphics g) {}
+        });
         HTMLEditorKit kit = new HTMLEditorKit();
         StyleSheet css = kit.getStyleSheet();
-        css.addRule("body { font-family: Monospaced; font-size: 14px; margin: 8px; }");
-        css.addRule("pre { background: #f5f5f5; padding: 8px; border-radius: 4px; margin: 4px 0; }");
+        css.addRule("body { font-family: 'Segoe UI', 'Segoe UI Emoji', 'Microsoft YaHei', sans-serif; font-size: 14pt; margin: 4px; line-height: 1.4; }");
+        css.addRule("pre { font-family: Monospaced; background: #f5f5f5; padding: 6px; border-radius: 4px; margin: 2px 0; }");
         css.addRule("code { font-family: Monospaced; background: #f5f5f5; padding: 2px 4px; border-radius: 3px; }");
-        css.addRule("p { margin: 4px 0; }");
-        css.addRule("ul, ol { margin: 4px 0; padding-left: 20px; }");
+        css.addRule("p { margin: 2px 0; }");
+        css.addRule("ul, ol { margin: 2px 0; padding-left: 20px; }");
         css.addRule("li { margin: 2px 0; }");
-        css.addRule("blockquote { border-left: 3px solid #ccc; margin: 4px 0; padding-left: 8px; color: #666; }");
-        css.addRule("h1, h2, h3, h4 { margin: 8px 0 4px; }");
-        css.addRule("table { border-collapse: collapse; margin: 4px 0; }");
+        css.addRule("blockquote { border-left: 3px solid #ccc; margin: 2px 0; padding-left: 8px; color: #666; }");
+        css.addRule("h1, h2, h3, h4 { margin: 4px 0 2px; }");
+        css.addRule("table { border-collapse: collapse; margin: 2px 0; }");
         css.addRule("th, td { border: 1px solid #ddd; padding: 4px 8px; }");
         css.addRule("th { background: #f5f5f5; }");
         chatPane.setEditorKit(kit);
@@ -170,6 +189,9 @@ public class MainFrame extends JFrame {
         sendButton.addActionListener(e -> {
             if (isWaiting) {
                 agent.cancel();
+                removeLoadingMessage();
+                currentStreamingMessage = null;
+                streamingContent.setLength(0);
                 resetSendButton();
             } else if (!inputField.getText().trim().isEmpty()) {
                 sendMessage();
@@ -199,14 +221,23 @@ public class MainFrame extends JFrame {
             }
         });
 
+        statusLabel = new JLabel("当前模型: (未设置)");
+        statusLabel.setFont(new Font("Monospaced", Font.PLAIN, 14));
+        statusLabel.setBorder(new EmptyBorder(5, 10, 0, 10));
+        statusLabel.setForeground(Color.DARK_GRAY);
+
         JPanel inputPanel = new JPanel(new BorderLayout(5, 0));
         inputPanel.setBorder(new EmptyBorder(10, 10, 10, 10));
         inputPanel.add(inputField, BorderLayout.CENTER);
         inputPanel.add(sendButton, BorderLayout.EAST);
 
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.add(statusLabel, BorderLayout.NORTH);
+        bottomPanel.add(inputPanel, BorderLayout.SOUTH);
+
         JPanel rightPanel = new JPanel(new BorderLayout());
         rightPanel.add(chatScroll, BorderLayout.CENTER);
-        rightPanel.add(inputPanel, BorderLayout.SOUTH);
+        rightPanel.add(bottomPanel, BorderLayout.SOUTH);
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightPanel);
         splitPane.setDividerLocation(180);
@@ -233,17 +264,13 @@ public class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(this, "已经是新会话", "提示", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        int num = sessions.size() + 1;
-        String name = "新会话 " + num;
-        while (nameExists(name)) {
-            num++;
-            name = "新会话 " + num;
-        }
+        String name = "新会话";
         Session session = new Session(name);
-        sessions.add(0, session);
-        sessionListModel.insertElementAt(name, 0);
-        sessionList.setSelectedIndex(0);
-        switchSession(0);
+        currentSession = session;
+        refreshChat();
+
+        appendSystemMessage("欢迎使用 wxwagent!");
+        appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。");
     }
 
     /** 判断会话中是否已存在用户或 Agent 的消息。 */
@@ -264,6 +291,55 @@ public class MainFrame extends JFrame {
             }
         }
         return false;
+    }
+
+    /** 如果当前会话仍是默认名称，根据对话内容让大模型生成标题。 */
+    private void maybeGenerateSessionName() {
+        if (currentSession == null) {
+            return;
+        }
+        String currentName = currentSession.getName();
+        if (!currentName.startsWith("新会话")) {
+            return;
+        }
+        String userInput = null;
+        String agentReply = null;
+        for (Message msg : currentSession.getMessages()) {
+            if (msg.getRole() == MessageRole.USER && userInput == null) {
+                userInput = msg.getContent();
+            }
+            if (msg.getRole() == MessageRole.AGENT && agentReply == null) {
+                agentReply = msg.getContent();
+            }
+        }
+        if (userInput == null || agentReply == null) {
+            return;
+        }
+        ModelConfig modelConfig = config.getActiveModelConfig();
+        if (modelConfig == null) {
+            return;
+        }
+        String truncatedUser = userInput.length() > 200 ? userInput.substring(0, 200) : userInput;
+        String truncatedAgent = agentReply.length() > 200 ? agentReply.substring(0, 200) : agentReply;
+
+        agent.generateTitle(truncatedUser, truncatedAgent, modelConfig, title -> {
+            if (title == null || title.isEmpty()) {
+                return;
+            }
+            String newName = title.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+            if (newName.isEmpty()) {
+                return;
+            }
+            if (nameExists(newName)) {
+                newName = newName + " " + (System.currentTimeMillis() % 10000);
+            }
+            int idx = sessions.indexOf(currentSession);
+            if (idx >= 0) {
+                currentSession.setName(newName);
+                sessionListModel.set(idx, newName);
+                SessionStorage.save(currentSession);
+            }
+        });
     }
 
     /** 切换到指定索引的会话并刷新聊天区域。 */
@@ -297,6 +373,13 @@ public class MainFrame extends JFrame {
         isWaiting = true;
         String time = LocalDateTime.now().format(TIME_FORMATTER);
 
+        // 首次发送时，将未存盘的临时会话加入列表
+        if (currentSession.getFileId() == null) {
+            sessions.add(0, currentSession);
+            sessionListModel.insertElementAt(currentSession.getName(), 0);
+            sessionList.setSelectedIndex(0);
+        }
+
         Message userMsg = new Message(MessageRole.USER, input, time);
         currentSession.addMessage(userMsg);
         appendMessage(userMsg);
@@ -318,10 +401,15 @@ public class MainFrame extends JFrame {
                 SwingUtilities.invokeLater(() -> {
                     first = false;
                     removeLoadingMessage();
-                    Message agentMsg = new Message(MessageRole.AGENT, chunk, respTime);
-                    currentSession.addMessage(agentMsg);
-                    appendMessage(agentMsg);
-                    resetSendButton();
+                    streamingContent.append(chunk);
+                    if (currentStreamingMessage == null) {
+                        currentStreamingMessage = new Message(MessageRole.AGENT, streamingContent.toString(), respTime);
+                        currentSession.addMessage(currentStreamingMessage);
+                        appendMessage(currentStreamingMessage);
+                    } else {
+                        currentStreamingMessage.setContent(streamingContent.toString());
+                        refreshChat();
+                    }
                 });
             }
 
@@ -334,8 +422,11 @@ public class MainFrame extends JFrame {
                         currentSession.addMessage(emptyMsg);
                         appendMessage(emptyMsg);
                     }
+                    currentStreamingMessage = null;
+                    streamingContent.setLength(0);
                     SessionStorage.save(currentSession);
                     resetSendButton();
+                    maybeGenerateSessionName();
                 });
             }
 
@@ -346,6 +437,8 @@ public class MainFrame extends JFrame {
                     Message errMsg = new Message(MessageRole.AGENT, error, respTime);
                     currentSession.addMessage(errMsg);
                     appendMessage(errMsg);
+                    currentStreamingMessage = null;
+                    streamingContent.setLength(0);
                     SessionStorage.save(currentSession);
                     resetSendButton();
                 });
@@ -355,37 +448,27 @@ public class MainFrame extends JFrame {
 
     /** 在聊天区域追加一条消息（HTML 渲染）。 */
     private void appendMessage(Message msg) {
-        String time = msg.getTime() != null ? msg.getTime() : LocalDateTime.now().format(TIME_FORMATTER);
-        String html = buildMessageHtml(msg, time);
-        try {
-            HTMLEditorKit kit = (HTMLEditorKit) chatPane.getEditorKit();
-            javax.swing.text.html.HTMLDocument doc = (javax.swing.text.html.HTMLDocument) chatPane.getDocument();
-            kit.insertHTML(doc, doc.getLength(), html, 0, 0, null);
-        } catch (Exception e) {
-            log.log(Level.WARNING, "渲染聊天消息失败", e);
-        }
-        chatPane.setCaretPosition(chatPane.getDocument().getLength());
+        refreshChat();
     }
 
     /** 构建单条消息的 HTML 片段。 */
     private String buildMessageHtml(Message msg, String time) {
         switch (msg.getRole()) {
             case USER -> {
-                return "<div style='margin-bottom:12px;'>"
-                        + "<div style='color:rgb(0,100,200);font-weight:bold;'>[" + time + "] 你</div>"
-                        + "<div>" + escapeHtml(msg.getContent()) + "</div>"
+                return "<div style='margin-bottom:4px; background:#e8f4fd; padding:6px; border-radius:6px; border-left:4px solid #2196f3;'>"
+                        + "<div style='color:rgb(0,100,200);font-size:13pt;font-weight:bold;margin-bottom:2px;'>[" + time + "] User</div>"
+                        + "<div style='color:#333;font-size:15pt;'>" + escapeHtml(msg.getContent()) + "</div>"
                         + "</div>";
             }
             case AGENT -> {
-                return "<div style='margin-bottom:12px;'>"
-                        + "<div style='color:rgb(0,150,0);font-weight:bold;'>[" + time + "] Agent</div>"
-                        + "<div>" + markdownToHtml(msg.getContent()) + "</div>"
+                return "<div style='margin-bottom:4px; background:#f5f5f5; padding:6px; border-radius:6px; border-left:4px solid #4caf50;'>"
+                        + "<div style='color:rgb(0,150,0);font-size:13pt;font-weight:bold;margin-bottom:2px;'>[" + time + "] Agent</div>"
+                        + "<div style='color:#333;font-size:15pt;'>" + markdownToHtml(msg.getContent()) + "</div>"
                         + "</div>";
             }
             case SYSTEM -> {
-                return "<div style='margin-bottom:12px;'>"
-                        + "<div style='color:gray;font-weight:bold;'>[系统]</div>"
-                        + "<div style='color:gray;'>" + escapeHtml(msg.getContent()) + "</div>"
+                return "<div style='margin-bottom:4px; text-align:center;'>"
+                        + "<span style='color:gray;font-size:12pt;background:#fafafa;padding:3px 10px;border-radius:12px;'>" + escapeHtml(msg.getContent()) + "</span>"
                         + "</div>";
             }
             default -> {
@@ -451,7 +534,7 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** 刷新模型菜单，列出所有可切换的模型配置。 */
+    /** 刷新模型菜单，列出所有可切换的模型配置，并更新状态栏。 */
     private void refreshModelMenu() {
         modelMenu.removeAll();
         for (ModelConfig mc : config.getModels()) {
@@ -465,7 +548,7 @@ public class MainFrame extends JFrame {
                     log.log(Level.SEVERE, "保存配置失败", ex);
                 }
                 refreshModelMenu();
-                appendSystemMessage("已切换到模型配置: " + mc.getName() + " (" + mc.getProtocol() + ")");
+                updateStatusLabel();
             });
             modelMenu.add(item);
         }
@@ -474,13 +557,39 @@ public class MainFrame extends JFrame {
             emptyItem.setEnabled(false);
             modelMenu.add(emptyItem);
         }
+        updateStatusLabel();
+    }
+
+    /** 更新底部状态栏显示当前激活的模型配置。 */
+    private void updateStatusLabel() {
+        if (statusLabel == null) {
+            return;
+        }
+        ModelConfig active = config.getActiveModelConfig();
+        if (active != null) {
+            statusLabel.setText("当前模型: " + active.getName() + " (" + active.getProtocol() + ")");
+        } else {
+            statusLabel.setText("当前模型: (未设置)");
+        }
     }
 
     /** 显示使用帮助。 */
     private void showHelp() {
-        appendSystemMessage("使用帮助:");
-        appendSystemMessage("在底部输入框输入需求，按回车或点击发送即可与 Agent 会话。");
-        appendSystemMessage("通过菜单栏可以进行配置管理和新建会话。");
+        JTextArea textArea = new JTextArea(
+                "使用帮助\n\n" +
+                "在底部输入框输入需求，按回车或点击发送即可与 Agent 会话。\n\n" +
+                "通过菜单栏可以进行配置管理和新建会话。"
+        );
+        textArea.setFont(new Font("Dialog", Font.PLAIN, 14));
+        textArea.setEditable(false);
+        textArea.setLineWrap(true);
+        textArea.setWrapStyleWord(true);
+        textArea.setBackground(UIManager.getColor("Panel.background"));
+        textArea.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JScrollPane scrollPane = new JScrollPane(textArea);
+        scrollPane.setBorder(null);
+        JOptionPane.showMessageDialog(this, scrollPane, "使用帮助", JOptionPane.INFORMATION_MESSAGE);
     }
 
     /** 在聊天区域显示当前配置信息。 */
@@ -504,14 +613,14 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** 打开配置对话框，保存成功后重新加载配置并刷新模型菜单。 */
+    /** 打开配置对话框，保存成功后重新加载配置并刷新模型菜单和状态栏。 */
     private void showConfigDialog() {
         ConfigDialog dialog = new ConfigDialog(this, config);
         dialog.setVisible(true);
         if (dialog.isSaved()) {
             config = Config.load();
             refreshModelMenu();
-            appendSystemMessage("配置已保存。");
+            updateStatusLabel();
         }
     }
 
@@ -555,7 +664,7 @@ public class MainFrame extends JFrame {
     /** 会话实体，包含名称、消息列表和持久化信息。 */
     @Getter
     static class Session {
-        private final String name;
+        private String name;
         private final List<Message> messages;
         private String fileId;
         private String createdAt;
@@ -576,6 +685,10 @@ public class MainFrame extends JFrame {
             this.messages = new ArrayList<>();
             this.fileId = fileId;
             this.createdAt = createdAt;
+        }
+
+        public void setName(String name) {
+            this.name = name;
         }
 
         public void addMessage(Message msg) {

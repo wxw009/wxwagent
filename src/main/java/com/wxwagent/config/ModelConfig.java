@@ -16,6 +16,7 @@ public class ModelConfig {
     private String model = "";
     private String apiKey = "";
     private String baseUrl = "";
+    private boolean stream = true;
 
     /** 检查当前配置是否填写完整。 */
     public boolean isValid() {
@@ -28,6 +29,13 @@ public class ModelConfig {
 
     /** 创建当前配置的深拷贝。 */
     public ModelConfig copy() {
-        return new ModelConfig(name, protocol, model, apiKey, baseUrl);
+        ModelConfig copy = new ModelConfig();
+        copy.setName(name);
+        copy.setProtocol(protocol);
+        copy.setModel(model);
+        copy.setApiKey(apiKey);
+        copy.setBaseUrl(baseUrl);
+        copy.setStream(stream);
+        return copy;
     }
 }

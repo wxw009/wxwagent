@@ -178,14 +178,26 @@ public class SessionStorage {
         }
     }
 
-    /** 从 JSON 字符串中提取指定 key 的值。 */
+    /** 从 JSON 字符串中提取指定 key 的值，支持转义序列并自动反转义。 */
     private static String extractString(String content, String key) {
-        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
         Matcher m = p.matcher(content);
         if (m.find()) {
-            return m.group(1);
+            return unescapeJson(m.group(1));
         }
         return null;
+    }
+
+    /** 反转义 JSON 字符串中的转义字符。 */
+    private static String unescapeJson(String s) {
+        if (s == null) {
+            return null;
+        }
+        return s.replace("\\\\", "\\")
+                .replace("\\\"", "\"")
+                .replace("\\n", "\n")
+                .replace("\\r", "\r")
+                .replace("\\t", "\t");
     }
 
     /** 将 JSON 数组内容按顶层对象拆分。 */
