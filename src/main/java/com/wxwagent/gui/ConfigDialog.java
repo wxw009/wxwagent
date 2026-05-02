@@ -7,24 +7,25 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wxwagent.config.Config;
 import com.wxwagent.config.ModelConfig;
 import com.wxwagent.config.Protocol;
-import lombok.extern.java.Log;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.logging.Level;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
 /**
  * 模型配置管理对话框，支持添加、删除、编辑多个模型配置。
  */
-@Log
+@Slf4j
 public class ConfigDialog extends JDialog {
 
     private final Config config;
@@ -283,7 +284,8 @@ public class ConfigDialog extends JDialog {
             return;
         }
 
-        // 在后台线程执行检测，避免阻塞 UI
+        testButton.setEnabled(false);
+        testButton.setText("检测中...");
         ModelConfig mc = selectedModel.copy();
         SwingWorker<String, Void> worker = new SwingWorker<>() {
             @Override
@@ -293,6 +295,8 @@ public class ConfigDialog extends JDialog {
 
             @Override
             protected void done() {
+                testButton.setText("检测连通");
+                testButton.setEnabled(true);
                 try {
                     String result = get();
                     JOptionPane.showMessageDialog(ConfigDialog.this, result, "检测结果", JOptionPane.INFORMATION_MESSAGE);
@@ -309,7 +313,7 @@ public class ConfigDialog extends JDialog {
             ObjectMapper mapper = new ObjectMapper();
             String endpoint = buildEndpoint(mc.getBaseUrl(), mc.getProtocol());
 
-            HttpRequest.BodyPublisher body;
+            String bodyStr;
             String authHeader;
             String authValue;
 
@@ -319,7 +323,7 @@ public class ConfigDialog extends JDialog {
                 ObjectNode reqBody = mapper.createObjectNode();
                 reqBody.put("model", mc.getModel());
                 reqBody.set("messages", messages);
-                body = HttpRequest.BodyPublishers.ofString(reqBody.toString());
+                bodyStr = reqBody.toString();
                 authHeader = "Authorization";
                 authValue = "Bearer " + mc.getApiKey();
             } else {
@@ -329,37 +333,41 @@ public class ConfigDialog extends JDialog {
                 reqBody.put("model", mc.getModel());
                 reqBody.put("max_tokens", 10);
                 reqBody.set("messages", messages);
-                body = HttpRequest.BodyPublishers.ofString(reqBody.toString());
+                bodyStr = reqBody.toString();
                 authHeader = "x-api-key";
                 authValue = mc.getApiKey();
             }
 
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(endpoint))
+            Request.Builder builder = new Request.Builder()
+                    .url(endpoint)
                     .header("Content-Type", "application/json")
                     .header(authHeader, authValue)
-                    .timeout(Duration.ofSeconds(30))
-                    .POST(body);
+                    .post(RequestBody.create(bodyStr, MediaType.get("application/json; charset=utf-8")));
 
             if (mc.getProtocol() == Protocol.ANTHROPIC) {
                 builder.header("anthropic-version", "2023-06-01");
             }
 
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-            HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            OkHttpClient client = new OkHttpClient.Builder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .readTimeout(Duration.ofSeconds(30))
+                    .build();
 
-            if (response.statusCode() == 200) {
-                return "连通成功！API 响应正常。";
-            } else {
-                JsonNode root = mapper.readTree(response.body());
-                JsonNode error = root.get("error");
-                String msg = error != null && error.get("message") != null
-                        ? error.get("message").asText()
-                        : response.body();
-                return "连通失败 (" + response.statusCode() + "): " + msg;
+            try (Response response = client.newCall(builder.build()).execute()) {
+                String respBody = response.body() != null ? response.body().string() : "";
+                if (response.code() == 200) {
+                    return "连通成功！API 响应正常。";
+                } else {
+                    JsonNode root = mapper.readTree(respBody);
+                    JsonNode error = root.get("error");
+                    String msg = error != null && error.get("message") != null
+                            ? error.get("message").asText()
+                            : respBody;
+                    return "连通失败 (" + response.code() + "): " + msg;
+                }
             }
         } catch (Exception e) {
-            log.log(Level.WARNING, "检测连通失败", e);
+            log.warn( "检测连通失败", e);
             return "连通失败: " + e.getMessage();
         }
     }
@@ -422,7 +430,7 @@ public class ConfigDialog extends JDialog {
             saved = true;
             dispose();
         } catch (Exception ex) {
-            log.log(Level.SEVERE, "保存配置失败", ex);
+            log.error( "保存配置失败", ex);
             JOptionPane.showMessageDialog(this, "保存失败: " + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
         }
     }

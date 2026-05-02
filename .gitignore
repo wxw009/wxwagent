@@ -16,12 +16,8 @@ Thumbs.db
 target/
 dependency-reduced-pom.xml
 out/
-
-# JDK
-wxwagent/env/jdk-21.0.11/
-wxwagent/env/*.tar.gz
-wxwagent/env/*.zip
-wxwagent/env/wxwagent.jar
+dist/
+.dist-preserve/
 
 # Runtime data
 .wxwagent/

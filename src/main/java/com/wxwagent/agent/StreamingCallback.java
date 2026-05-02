@@ -22,4 +22,23 @@ public interface StreamingCallback {
      * @param error 错误描述
      */
     void onError(String error);
+
+    /**
+     * 收到推理/思考内容（如 DeepSeek/kimi 的 reasoning_content）。
+     *
+     * @param content 推理内容
+     */
+    default void onReasoningContent(String content) {
+    }
+
+    /**
+     * 工具调用结果回调。
+     *
+     * @param toolName 工具名称
+     * @param args     参数 JSON 字符串
+     * @param result   调用结果文本
+     * @param isError  是否出错
+     */
+    default void onToolCall(String toolName, String args, String result, boolean isError) {
+    }
 }

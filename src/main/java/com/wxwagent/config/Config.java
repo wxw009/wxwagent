@@ -1,6 +1,7 @@
 package com.wxwagent.config;
 
-import lombok.extern.java.Log;
+import com.wxwagent.mcp.McpServerConfig;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -8,8 +9,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.logging.Level;
+import java.util.Map;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,12 +20,13 @@ import java.util.regex.Pattern;
  * 应用全局配置管理类，支持多模型配置和当前激活模型切换。
  * 配置数据持久化在 .wxwagent/config.json 文件中。
  */
-@Log
+@Slf4j
 public class Config {
 
     private String workspace = ".";
     private String activeModel = "";
     private final List<ModelConfig> models = new ArrayList<>();
+    private final List<McpServerConfig> mcpServers = new ArrayList<>();
 
     private static final Pattern KV_PATTERN = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
 
@@ -44,6 +48,10 @@ public class Config {
 
     public List<ModelConfig> getModels() {
         return models;
+    }
+
+    public List<McpServerConfig> getMcpServers() {
+        return mcpServers;
     }
 
     /**
@@ -124,7 +132,40 @@ public class Config {
                 }
             }
 
-            // 2. 解析顶层字段（workspace / activeModel）
+            // 2. 解析 mcpServers 数组
+            int mcpStart = content.indexOf("\"mcpServers\"");
+            if (mcpStart >= 0) {
+                int arrStart = content.indexOf('[', mcpStart);
+                int arrEnd = findMatchingBracket(content, arrStart);
+                if (arrStart >= 0 && arrEnd > arrStart) {
+                    String arrContent = content.substring(arrStart + 1, arrEnd);
+                    List<String> objStrs = splitObjects(arrContent);
+                    for (String obj : objStrs) {
+                        McpServerConfig mcp = new McpServerConfig();
+                        String name = extractString(obj, "name");
+                        String transport = extractString(obj, "transport");
+                        String command = extractString(obj, "command");
+                        String url = extractString(obj, "url");
+                        Boolean enabled = extractBoolean(obj, "enabled");
+                        if (name != null) mcp.setName(name);
+                        if (transport != null) {
+                            try {
+                                mcp.setTransport(McpServerConfig.TransportType.valueOf(transport.toUpperCase()));
+                            } catch (IllegalArgumentException ignored) {
+                            }
+                        }
+                        if (command != null) mcp.setCommand(command);
+                        if (url != null) mcp.setUrl(url);
+                        if (enabled != null) mcp.setEnabled(enabled);
+                        // 解析 env 对象
+                        Map<String, String> env = extractStringMap(obj, "env");
+                        if (env != null) mcp.setEnv(env);
+                        cfg.mcpServers.add(mcp);
+                    }
+                }
+            }
+
+            // 3. 解析顶层字段（workspace / activeModel）
             Matcher m = KV_PATTERN.matcher(content);
             while (m.find()) {
                 String key = m.group(1);
@@ -162,7 +203,7 @@ public class Config {
                 cfg.activeModel = cfg.models.get(0).getName();
             }
         } catch (IOException e) {
-            log.log(Level.WARNING, "加载配置文件失败", e);
+            log.warn( "加载配置文件失败", e);
         }
         return cfg;
     }
@@ -190,6 +231,33 @@ public class Config {
             sb.append("      \"stream\": ").append(mc.isStream()).append("\n");
             sb.append("    }");
             if (i < models.size() - 1) {
+                sb.append(",");
+            }
+            sb.append("\n");
+        }
+        sb.append("  ],\n");
+        sb.append("  \"mcpServers\": [\n");
+        for (int i = 0; i < mcpServers.size(); i++) {
+            McpServerConfig mcp = mcpServers.get(i);
+            sb.append("    {\n");
+            sb.append("      \"name\": \"").append(escapeJson(mcp.getName())).append("\",\n");
+            sb.append("      \"transport\": \"").append(escapeJson(mcp.getTransport() != null ? mcp.getTransport().name() : "STDIO")).append("\",\n");
+            sb.append("      \"command\": \"").append(escapeJson(mcp.getCommand() != null ? mcp.getCommand() : "")).append("\",\n");
+            sb.append("      \"url\": \"").append(escapeJson(mcp.getUrl() != null ? mcp.getUrl() : "")).append("\",\n");
+            sb.append("      \"enabled\": ").append(mcp.isEnabled()).append(",\n");
+            sb.append("      \"env\": {");
+            Map<String, String> env = mcp.getEnv();
+            if (env != null && !env.isEmpty()) {
+                int j = 0;
+                for (Map.Entry<String, String> entry : env.entrySet()) {
+                    sb.append("\"").append(escapeJson(entry.getKey())).append("\": \"").append(escapeJson(entry.getValue())).append("\"");
+                    if (j < env.size() - 1) sb.append(", ");
+                    j++;
+                }
+            }
+            sb.append("}\n");
+            sb.append("    }");
+            if (i < mcpServers.size() - 1) {
                 sb.append(",");
             }
             sb.append("\n");
@@ -235,6 +303,23 @@ public class Config {
         Matcher m = p.matcher(content);
         if (m.find()) {
             return Boolean.parseBoolean(m.group(1));
+        }
+        return null;
+    }
+
+    /** 从 JSON 字符串中提取指定 key 的嵌套字符串对象 {\"k\":\"v\", ...}。 */
+    private static Map<String, String> extractStringMap(String content, String key) {
+        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\\{(.*?)\\}");
+        Matcher m = p.matcher(content);
+        if (m.find()) {
+            Map<String, String> map = new HashMap<>();
+            String inner = m.group(1);
+            Pattern kv = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
+            Matcher kvm = kv.matcher(inner);
+            while (kvm.find()) {
+                map.put(kvm.group(1), kvm.group(2));
+            }
+            return map;
         }
         return null;
     }

@@ -12,16 +12,9 @@
 - 会话自动保存与历史管理（发送第一条消息后自动存盘）
 - Markdown 渲染（代码块、列表、表格等）
 - 发送时可随时中止请求
-- 内置 JDK 21，免环境运行
+- 一键打包成 Windows 原生应用（含精简 JRE，客户无需安装 Java）
 
 ## 快速开始
-
-### 免环境运行（已内置 JDK）
-
-项目已内置 JDK 21，首次使用前需将对应平台的 JDK 压缩包解压到 `env/jdk-21.0.11`。
-
-- **Windows**：双击 `wxwagent.bat` 运行
-- **Linux / macOS**：执行 `./wxwagent.sh`
 
 ### 自行编译
 
@@ -32,6 +25,30 @@ mvn package
 # 运行
 java -jar target/wxwagent-1.0.0.jar
 ```
+
+### 打包成 Windows 原生可执行（客户无需 JDK）
+
+项目自带一键打包脚本，使用 JDK 21 自带的 `jlink` + `jpackage`，
+生成内置精简 JRE 的 Windows 绿色版应用：
+
+```bat
+build-windows.bat
+```
+
+需要本机有 JDK 21（或更高），通过环境变量 `JAVA_HOME` 指向 JDK 安装路径
+（脚本也会自动尝试默认路径 `D:\java\jdk\jdk-21.0.11`）。
+
+打包产物：`dist\wxwagent\`
+
+```
+dist\wxwagent\
+├── wxwagent.exe   <- 双击启动，无控制台窗口
+├── app\           <- 程序 jar
+└── runtime\       <- 精简 JRE（约 50 MB）
+```
+
+将整个 `dist\wxwagent\` 目录打包发给客户，解压后双击 `wxwagent.exe` 即可运行，
+**无需安装 Java**。
 
 ## 使用
 
@@ -46,18 +63,17 @@ java -jar target/wxwagent-1.0.0.jar
 
 ## 数据目录
 
-客户收到的是一个独立的 `wxwagent/` 文件夹，解压后双击运行即可：
+客户收到的是 `dist\wxwagent\` 目录，解压后双击 `wxwagent.exe` 即可，运行时数据
+（配置、历史会话）会自动写入到当前目录下的 `.wxwagent\`：
 
 ```
-wxwagent/
-├── wxwagent.bat
-├── wxwagent.sh
-├── env/
-│   ├── jdk-21.0.11/
-│   └── wxwagent.jar
-└── .wxwagent/          <- 运行时自动生成
+wxwagent\                    <- 发布目录
+├── wxwagent.exe
+├── app\
+├── runtime\
+└── .wxwagent\               <- 运行时自动生成
     ├── config.json
-    └── sessions/
+    └── sessions\
 ```
 
 ## 配置

@@ -1,14 +1,16 @@
 package com.wxwagent.gui;
 
-import lombok.extern.java.Log;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.util.*;
-import java.util.logging.Level;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.ArrayList;
+import java.util.List;
+
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -16,9 +18,9 @@ import java.util.stream.Stream;
  * 会话持久化存储工具类。
  * 将会话数据以 JSON 格式存储在 .wxwagent/sessions/ 目录下。
  */
-@Log
+@Slf4j
 public class SessionStorage {
-    private static final Pattern KV_PATTERN = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** 获取会话存储目录路径。 */
     private static Path sessionsDir() {
@@ -49,7 +51,6 @@ public class SessionStorage {
             List<Path> files = paths
                     .filter(p -> p.toString().endsWith(".json"))
                     .sorted((p1, p2) -> {
-                        // 按文件名中的数字时间戳降序排序
                         long t1 = extractTimestamp(p1.getFileName().toString());
                         long t2 = extractTimestamp(p2.getFileName().toString());
                         return Long.compare(t2, t1);
@@ -62,7 +63,7 @@ public class SessionStorage {
                 }
             }
         } catch (IOException e) {
-            log.log(Level.WARNING, "加载会话列表失败", e);
+            log.warn( "加载会话列表失败", e);
         }
         return sessions;
     }
@@ -85,37 +86,41 @@ public class SessionStorage {
      */
     private static MainFrame.Session load(Path file) {
         try {
-            String content = Files.readString(file, StandardCharsets.UTF_8);
+            ObjectNode root = (ObjectNode) MAPPER.readTree(file.toFile());
             String fileId = file.getFileName().toString().replace(".json", "");
-            String name = extractString(content, "name");
-            if (name == null || name.isEmpty()) {
-                name = "会话";
-            }
-            String createdAt = extractString(content, "createdAt");
+            String name = root.path("name").asText("会话");
+            String createdAt = root.path("createdAt").asText("");
             MainFrame.Session session = new MainFrame.Session(name, fileId, createdAt);
 
-            // 解析 messages 数组
-            int messagesStart = content.indexOf("\"messages\"");
-            if (messagesStart >= 0) {
-                int arrStart = content.indexOf('[', messagesStart);
-                int arrEnd = content.lastIndexOf(']');
-                if (arrStart >= 0 && arrEnd > arrStart) {
-                    String arrContent = content.substring(arrStart + 1, arrEnd);
-                    List<String> objStrs = splitObjects(arrContent);
-                    for (String obj : objStrs) {
-                        String roleStr = extractString(obj, "role");
-                        String msgContent = extractString(obj, "content");
-                        String msgTime = extractString(obj, "time");
-                        if (roleStr != null && msgContent != null) {
-                            MainFrame.MessageRole role = MainFrame.MessageRole.valueOf(roleStr);
-                            session.addMessage(new MainFrame.Message(role, msgContent, msgTime));
+            ArrayNode messages = (ArrayNode) root.path("messages");
+            for (int i = 0; i < messages.size(); i++) {
+                ObjectNode msgObj = (ObjectNode) messages.get(i);
+                String roleStr = msgObj.path("role").asText("");
+                String content = msgObj.path("content").asText("");
+                String msgTime = msgObj.path("time").asText("");
+                List<String> imagePaths = new ArrayList<>();
+                JsonNode imgNode = msgObj.path("images");
+                if (imgNode.isArray()) {
+                    for (JsonNode n : imgNode) {
+                        imagePaths.add(n.asText());
+                    }
+                }
+                if (!roleStr.isEmpty()) {
+                    try {
+                        MainFrame.MessageRole role = MainFrame.MessageRole.valueOf(roleStr);
+                        MainFrame.Message msg = new MainFrame.Message(role, content, msgTime, imagePaths);
+                        if (msgObj.has("reasoningContent")) {
+                            msg.setReasoningContent(msgObj.get("reasoningContent").asText(""));
                         }
+                        session.addMessage(msg);
+                    } catch (IllegalArgumentException ex) {
+                        log.warn( "未知消息角色: " + roleStr);
                     }
                 }
             }
             return session;
         } catch (Exception e) {
-            log.log(Level.WARNING, "加载会话文件失败: " + file, e);
+            log.warn( "加载会话文件失败: " + file, e);
             return null;
         }
     }
@@ -134,30 +139,34 @@ public class SessionStorage {
             if (session.getCreatedAt() == null || session.getCreatedAt().isEmpty()) {
                 session.setCreatedAt(java.time.LocalDateTime.now().toString());
             }
-            StringBuilder sb = new StringBuilder();
-            sb.append("{\n");
-            sb.append("  \"name\": \"").append(escapeJson(session.getName())).append("\",\n");
-            sb.append("  \"createdAt\": \"").append(escapeJson(session.getCreatedAt())).append("\",\n");
-            sb.append("  \"messages\": [\n");
-            List<MainFrame.Message> messages = session.getMessages();
-            for (int i = 0; i < messages.size(); i++) {
-                MainFrame.Message msg = messages.get(i);
-                sb.append("    {\n");
-                sb.append("      \"role\": \"").append(msg.getRole().name()).append("\",\n");
-                sb.append("      \"content\": \"").append(escapeJson(msg.getContent())).append("\",\n");
-                sb.append("      \"time\": \"").append(escapeJson(msg.getTime())).append("\"\n");
-                sb.append("    }");
-                if (i < messages.size() - 1) {
-                    sb.append(",");
+
+            ObjectNode root = MAPPER.createObjectNode();
+            root.put("name", session.getName());
+            root.put("createdAt", session.getCreatedAt());
+            ArrayNode messages = MAPPER.createArrayNode();
+            for (MainFrame.Message msg : session.getMessages()) {
+                ObjectNode msgObj = MAPPER.createObjectNode();
+                msgObj.put("role", msg.getRole().name());
+                msgObj.put("content", msg.getContent());
+                msgObj.put("time", msg.getTime());
+                if (msg.getReasoningContent() != null && !msg.getReasoningContent().isEmpty()) {
+                    msgObj.put("reasoningContent", msg.getReasoningContent());
                 }
-                sb.append("\n");
+                if (msg.getImagePaths() != null && !msg.getImagePaths().isEmpty()) {
+                    ArrayNode imgArr = MAPPER.createArrayNode();
+                    for (String p : msg.getImagePaths()) {
+                        imgArr.add(p);
+                    }
+                    msgObj.set("images", imgArr);
+                }
+                messages.add(msgObj);
             }
-            sb.append("  ]\n");
-            sb.append("}\n");
+            root.set("messages", messages);
+
             Path file = sessionsDir().resolve(session.getFileId() + ".json");
-            Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
+            MAPPER.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), root);
         } catch (IOException e) {
-            log.log(Level.SEVERE, "保存会话失败: " + session.getName(), e);
+            log.error( "保存会话失败: " + session.getName(), e);
         }
     }
 
@@ -173,64 +182,7 @@ public class SessionStorage {
         try {
             Files.deleteIfExists(sessionsDir().resolve(fileId + ".json"));
         } catch (IOException e) {
-            log.log(Level.WARNING, "删除会话文件失败: " + fileId, e);
+            log.warn( "删除会话文件失败: " + fileId, e);
         }
-    }
-
-    /** 从 JSON 字符串中提取指定 key 的值，支持转义序列并自动反转义。 */
-    private static String extractString(String content, String key) {
-        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
-        Matcher m = p.matcher(content);
-        if (m.find()) {
-            return unescapeJson(m.group(1));
-        }
-        return null;
-    }
-
-    /** 反转义 JSON 字符串中的转义字符。 */
-    private static String unescapeJson(String s) {
-        if (s == null) {
-            return null;
-        }
-        return s.replace("\\\\", "\\")
-                .replace("\\\"", "\"")
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t");
-    }
-
-    /** 将 JSON 数组内容按顶层对象拆分。 */
-    private static List<String> splitObjects(String content) {
-        List<String> result = new ArrayList<>();
-        int depth = 0;
-        int start = -1;
-        for (int i = 0; i < content.length(); i++) {
-            char c = content.charAt(i);
-            if (c == '{') {
-                if (depth == 0) {
-                    start = i;
-                }
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0 && start >= 0) {
-                    result.add(content.substring(start, i + 1));
-                    start = -1;
-                }
-            }
-        }
-        return result;
-    }
-
-    /** 转义 JSON 字符串中的特殊字符。 */
-    private static String escapeJson(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
     }
 }
