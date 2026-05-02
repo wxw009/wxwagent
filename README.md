@@ -1,6 +1,6 @@
 # wxwagent
 
-一个交互式 AI Agent GUI 工具，灵感来源于 Claude Code。
+一个交互式 AI Agent GUI 工具。
 
 ## 特性
 
