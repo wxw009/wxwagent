@@ -101,7 +101,7 @@ echo [4/4] Building Windows app-image with jpackage...
     --description "wxwagent" ^
     --input "%DIST%\staging" ^
     --main-jar %JAR% ^
-    --main-class com.wxwagent.Main ^
+    --main-class top.wxw.wxwagent.Main ^
     --runtime-image "%DIST%\runtime" ^
     --dest "%DIST%" ^
     --java-options "-Dfile.encoding=UTF-8"

@@ -1,7 +1,7 @@
-package com.wxwagent;
+package top.wxw.wxwagent;
 
 import com.formdev.flatlaf.FlatLightLaf;
-import com.wxwagent.gui.MainFrame;
+import top.wxw.wxwagent.gui.MainFrame;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.swing.*;

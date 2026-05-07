@@ -1,12 +1,12 @@
-package com.wxwagent.gui;
+package top.wxw.wxwagent.gui;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.wxwagent.config.Config;
-import com.wxwagent.config.ModelConfig;
-import com.wxwagent.config.Protocol;
+import top.wxw.wxwagent.config.Config;
+import top.wxw.wxwagent.config.ModelConfig;
+import top.wxw.wxwagent.config.Protocol;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.swing.*;

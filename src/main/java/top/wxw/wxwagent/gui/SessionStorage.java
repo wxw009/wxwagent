@@ -1,4 +1,4 @@
-package com.wxwagent.gui;
+package top.wxw.wxwagent.gui;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

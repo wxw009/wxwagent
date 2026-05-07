@@ -1,4 +1,4 @@
-package com.wxwagent.chat;
+package top.wxw.wxwagent.chat;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

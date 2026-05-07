@@ -1,9 +1,9 @@
-package com.wxwagent.gui;
+package top.wxw.wxwagent.gui;
 
-import com.wxwagent.config.Config;
-import com.wxwagent.mcp.McpClientManager;
-import com.wxwagent.mcp.McpServerConfig;
-import com.wxwagent.mcp.McpTool;
+import top.wxw.wxwagent.config.Config;
+import top.wxw.wxwagent.mcp.McpClientManager;
+import top.wxw.wxwagent.mcp.McpServerConfig;
+import top.wxw.wxwagent.mcp.McpTool;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.swing.*;

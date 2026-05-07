@@ -1,4 +1,4 @@
-package com.wxwagent.agent;
+package top.wxw.wxwagent.agent;
 
 /**
  * 流式响应回调接口，用于逐块接收大模型生成的文本。

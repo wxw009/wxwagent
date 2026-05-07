@@ -1,4 +1,4 @@
-package com.wxwagent.mcp;
+package top.wxw.wxwagent.mcp;
 
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.AllArgsConstructor;

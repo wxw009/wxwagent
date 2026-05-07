@@ -1,11 +1,11 @@
-package com.wxwagent.gui;
+package top.wxw.wxwagent.gui;
 
-import com.wxwagent.agent.Agent;
-import com.wxwagent.agent.StreamingCallback;
-import com.wxwagent.chat.ChatMessage;
-import com.wxwagent.config.Config;
-import com.wxwagent.config.ModelConfig;
-import com.wxwagent.mcp.McpClientManager;
+import top.wxw.wxwagent.agent.Agent;
+import top.wxw.wxwagent.agent.StreamingCallback;
+import top.wxw.wxwagent.chat.ChatMessage;
+import top.wxw.wxwagent.config.Config;
+import top.wxw.wxwagent.config.ModelConfig;
+import top.wxw.wxwagent.mcp.McpClientManager;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;

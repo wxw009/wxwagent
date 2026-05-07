@@ -1,4 +1,4 @@
-package com.wxwagent.mcp;
+package top.wxw.wxwagent.mcp;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;

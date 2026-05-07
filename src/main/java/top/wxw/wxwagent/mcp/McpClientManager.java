@@ -1,4 +1,4 @@
-package com.wxwagent.mcp;
+package top.wxw.wxwagent.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.client.McpClient;

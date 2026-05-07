@@ -1,4 +1,4 @@
-package com.wxwagent.config;
+package top.wxw.wxwagent.config;
 
 /**
  * LLM 提供商协议枚举，当前支持 OpenAI 和 Anthropic 两种协议。

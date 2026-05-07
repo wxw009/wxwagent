@@ -1,6 +1,6 @@
-package com.wxwagent.config;
+package top.wxw.wxwagent.config;
 
-import com.wxwagent.mcp.McpServerConfig;
+import top.wxw.wxwagent.mcp.McpServerConfig;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;

@@ -1,4 +1,4 @@
-package com.wxwagent.config;
+package top.wxw.wxwagent.config;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
