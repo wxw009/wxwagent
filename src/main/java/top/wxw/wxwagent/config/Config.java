@@ -227,6 +227,15 @@ public class Config {
                     .enabled(true)
                     .build());
         }
+        // 自动注入内置 FileSystem MCP 配置（如果不存在）
+        if (cfg.mcpServers.stream().noneMatch(s -> "filesystem".equals(s.getBuiltinType()))) {
+            cfg.mcpServers.add(McpServerConfig.builder()
+                    .name("FileSystem")
+                    .builtin(true)
+                    .builtinType("filesystem")
+                    .enabled(true)
+                    .build());
+        }
         return cfg;
     }
 

@@ -1,5 +1,7 @@
 package top.wxw.wxwagent.agent;
 
+import java.util.Map;
+
 /**
  * 流式响应回调接口，用于逐块接收大模型生成的文本。
  */
@@ -40,5 +42,16 @@ public interface StreamingCallback {
      * @param isError  是否出错
      */
     default void onToolCall(String toolName, String args, String result, boolean isError) {
+    }
+
+    /**
+     * 工具调用需要人工审批时回调。在工具执行前调用，阻塞等待用户决策。
+     *
+     * @param toolName 工具名称
+     * @param args     参数 Map（key-value）
+     * @return true 表示同意执行，false 表示拒绝
+     */
+    default boolean onToolApprovalRequired(String toolName, Map<String, Object> args) {
+        return true;
     }
 }

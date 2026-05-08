@@ -34,6 +34,7 @@ public class McpConfigDialog extends JDialog {
     private JTextArea envArea;
     private JCheckBox enabledCheck;
     private JButton testButton;
+    private JButton viewToolsBtn;
 
     private boolean saved = false;
 
@@ -144,6 +145,12 @@ public class McpConfigDialog extends JDialog {
 
         testButton = new JButton("检测连通");
         testButton.addActionListener(e -> testConnection());
+        viewToolsBtn = new JButton("查看工具");
+        viewToolsBtn.addActionListener(e -> viewTools());
+
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        btnRow.add(testButton);
+        btnRow.add(viewToolsBtn);
 
         gbc.gridx = 0;
         gbc.gridy = 6;
@@ -151,7 +158,7 @@ public class McpConfigDialog extends JDialog {
         gbc.weighty = 0;
         gbc.fill = GridBagConstraints.NONE;
         gbc.anchor = GridBagConstraints.WEST;
-        panel.add(testButton, gbc);
+        panel.add(btnRow, gbc);
 
         gbc.gridy = 7;
         gbc.weighty = 1;
@@ -284,6 +291,7 @@ public class McpConfigDialog extends JDialog {
         envArea.setEnabled(enabled && !isBuiltin);
         enabledCheck.setEnabled(enabled);
         testButton.setEnabled(enabled && !isBuiltin);
+        viewToolsBtn.setEnabled(enabled);
     }
 
     private boolean nameExists(String name) {
@@ -344,6 +352,60 @@ public class McpConfigDialog extends JDialog {
 
     public boolean isSaved() {
         return saved;
+    }
+
+    private void viewTools() {
+        saveFormToCurrentServer();
+        if (selectedServer == null) {
+            JOptionPane.showMessageDialog(this, "请先选择一个 MCP Server", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        viewToolsBtn.setEnabled(false);
+        viewToolsBtn.setText("查询中...");
+        SwingWorker<String, Void> worker = new SwingWorker<>() {
+            @Override
+            protected String doInBackground() {
+                McpClientManager tempManager = new McpClientManager();
+                try {
+                    tempManager.connectAll(List.of(selectedServer));
+                    List<McpTool> tools = tempManager.listAllTools();
+                    if (tools.isEmpty()) {
+                        return "未发现工具。请确认 MCP Server 已正确配置并运行。";
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("共 ").append(tools.size()).append(" 个工具:\n\n");
+                    for (int i = 0; i < tools.size(); i++) {
+                        McpTool tool = tools.get(i);
+                        sb.append("【").append(i + 1).append("】").append(tool.getOriginalName()).append("\n");
+                        if (tool.getDescription() != null && !tool.getDescription().isEmpty()) {
+                            sb.append("    描述: ").append(tool.getDescription()).append("\n");
+                        }
+                        if (tool.isRequiresApproval()) {
+                            sb.append("    ⚠ 需要人工审批\n");
+                        }
+                        sb.append("\n");
+                    }
+                    return sb.toString();
+                } catch (Exception e) {
+                    log.warn("查看工具失败", e);
+                    return "查询失败: " + e.getMessage();
+                } finally {
+                    try { tempManager.disconnectAll(); } catch (Exception ignored) {}
+                }
+            }
+
+            @Override
+            protected void done() {
+                viewToolsBtn.setText("查看工具");
+                viewToolsBtn.setEnabled(true);
+                try {
+                    showResultDialog(get(), JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception e) {
+                    showResultDialog("查询异常: " + e.getMessage(), JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+        worker.execute();
     }
 
     private void testConnection() {

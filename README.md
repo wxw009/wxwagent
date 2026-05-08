@@ -1,14 +1,20 @@
 # wxwagent
 
-一个交互式 AI Agent GUI 工具。
+一个交互式 AI Agent GUI 工具，支持 MCP（Model Context Protocol）扩展，让 AI 能调用外部工具完成复杂任务。
 
 ## 特性
 
 - 交互式 GUI 界面（Swing）
 - 支持多模型配置管理（OpenAI / Anthropic 协议）
-- SSE 流式输出，实时逐字显示 AI 回复
+- SSE 流式输出，实时逐字显示 AI 回复（支持 stream 开关）
+- 推理/思考内容展示（如 DeepSeek/Kimi 的 reasoning_content）
+- MCP 支持：连接外部 MCP Server，让 Agent 调用文件系统、浏览器、API 等工具
+- 内置 Playwright MCP Provider（浏览器自动化：截图、导航、点击、表单填写等）
+- 内置 FileSystem MCP Provider（文件读写、目录浏览）
+- Tool Call 可视化：Agent 调用工具的过程及结果实时展示
+- 工具调用审批：对敏感操作弹出确认对话框
 - 自动根据首次对话内容生成会话标题
-- 配置连通性检测
+- 配置连通性检测（含 MCP Server 连接诊断）
 - 会话自动保存与历史管理（发送第一条消息后自动存盘）
 - Markdown 渲染（代码块、列表、表格等）
 - 发送时可随时中止请求
@@ -56,10 +62,29 @@ dist\wxwagent\
 
 1. 先在菜单 **配置 -> 模型配置** 中添加并设置大模型 API 信息
 2. 在菜单 **模型** 中切换当前使用的模型配置
-3. 在底部输入框输入需求，按回车或点击发送开始对话
-4. Agent 回复会以 SSE 流式方式逐字显示，可随时点击 **中止** 停止生成
-5. 首次对话完成后，系统会自动为大模型生成会话标题
-6. 左侧会话列表倒序展示，点击可切换历史会话；新会话在发送第一条消息后才会自动存盘
+3. （可选）在菜单 **配置 -> MCP 配置** 中添加外部 MCP Server，扩展 Agent 能力
+4. 在底部输入框输入需求，按回车或点击发送开始对话
+5. Agent 回复会以 SSE 流式方式逐字显示，可随时点击 **中止** 停止生成
+6. Agent 调用工具时，界面上会实时展示工具名、参数和返回结果
+7. 首次对话完成后，系统会自动为大模型生成会话标题
+8. 左侧会话列表倒序展示，点击可切换历史会话；新会话在发送第一条消息后才会自动存盘
+
+## MCP（Model Context Protocol）
+
+MCP 让 Agent 能够调用外部工具。程序启动时自动注册两个内置 Provider：
+
+| 内置 Provider | 说明 |
+|--------------|------|
+| **Playwright** | 浏览器自动化，支持截图、页面导航、元素点击、表单填写、JavaScript 执行等 |
+| **FileSystem** | 文件系统操作，支持读写文件、浏览目录 |
+
+你也可以在 **配置 -> MCP 配置** 中添加外部 MCP Server，支持三种传输方式：
+
+| 传输方式 | 适用场景 |
+|----------|---------|
+| **STDIO** | 本地命令行 MCP Server（如 npx、uvx 启动的进程） |
+| **SSE** | 远程 HTTP SSE 端点 |
+| **Streamable** | 远程 Streamable HTTP 端点 |
 
 ## 数据目录
 
@@ -72,13 +97,13 @@ wxwagent\                    <- 发布目录
 ├── app\
 ├── runtime\
 └── .wxwagent\               <- 运行时自动生成
-    ├── config.json
-    └── sessions\
+    ├── config.json          <- 模型配置 + MCP Server 配置
+    └── sessions\            <- 会话历史
 ```
 
 ## 配置
 
-配置文件存储在 `.wxwagent/config.json`，支持通过 GUI 的 **模型配置** 对话框管理。
+配置文件存储在 `.wxwagent/config.json`，支持通过 GUI 的 **模型配置** 和 **MCP 配置** 对话框管理。
 
 ### 模型配置字段
 
@@ -89,6 +114,20 @@ wxwagent\                    <- 发布目录
 | model | 模型名称 | gpt-4o |
 | apiKey | API 密钥 | sk-xxx |
 | baseUrl | API 根地址 | `https://api.openai.com` |
+| stream | 是否启用流式输出 | `true`（默认） |
+
+### MCP Server 配置字段
+
+| 字段 | 说明 | 示例 |
+|------|------|------|
+| name | Server 名称 | my-mcp-server |
+| transport | 传输方式 | `STDIO` / `SSE` / `STREAMABLE` |
+| command | 启动命令（STDIO） | `npx -y @anthropic/mcp-server-filesystem` |
+| url | 远程地址（SSE/Streamable） | `http://localhost:8080/sse` |
+| enabled | 是否启用 | `true` / `false` |
+| env | 环境变量（STDIO） | `{"API_KEY": "xxx"}` |
+| builtin | 是否为内置 Provider | `true` / `false` |
+| builtinType | 内置 Provider 类型 | `playwright` / `filesystem` |
 
 ### 配置示例
 
@@ -105,6 +144,21 @@ wxwagent\                    <- 发布目录
 - Base URL：`https://api.anthropic.com`
 
 > 程序会自动在 baseUrl 后拼接 `/v1/chat/completions`（openai）或 `/v1/messages`（anthropic），配置时只需填写根地址即可。
+
+**MCP Server（STDIO 举例）：**
+```json
+{
+  "mcpServers": [
+    {
+      "name": "filesystem",
+      "transport": "STDIO",
+      "command": "npx -y @anthropic/mcp-server-filesystem /path/to/allowed/dir",
+      "enabled": true,
+      "env": {}
+    }
+  ]
+}
+```
 
 ### 工作区
 

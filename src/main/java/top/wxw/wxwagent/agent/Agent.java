@@ -870,6 +870,16 @@ public class Agent {
 
                                 @SuppressWarnings("unchecked")
                                 Map<String, Object> args = mapper.readValue(arguments, Map.class);
+
+                                // 检查是否需要人工审批
+                                if (mcpClientManager.isApprovalRequired(functionName)
+                                        && !callback.onToolApprovalRequired(functionName, args)) {
+                                    String cancelMsg = "用户取消了操作: " + functionName + "，会话已中止。";
+                                    log.info(cancelMsg);
+                                    callback.onError(cancelMsg);
+                                    return CompletableFuture.completedFuture(null);
+                                }
+
                                 String result = mcpClientManager.callTool(functionName, args);
                                 log.info("OpenAI tool-loop 工具调用[深度" + depth + "]: " + functionName + " → " + (result != null && result.length() > 200 ? result.substring(0, 200) + "..." : result));
                                 callback.onToolCall(functionName, arguments, result, isErrorResult(result));
@@ -1022,6 +1032,16 @@ public class Agent {
 
                                     @SuppressWarnings("unchecked")
                                     Map<String, Object> args = mapper.convertValue(input, Map.class);
+
+                                    // 检查是否需要人工审批
+                                    if (mcpClientManager.isApprovalRequired(toolName)
+                                            && !callback.onToolApprovalRequired(toolName, args)) {
+                                        String cancelMsg = "用户取消了操作: " + toolName + "，会话已中止。";
+                                        log.info(cancelMsg);
+                                        callback.onError(cancelMsg);
+                                        return CompletableFuture.completedFuture(null);
+                                    }
+
                                     String result = mcpClientManager.callTool(toolName, args);
                                     log.info("Anthropic tool-loop 工具调用[深度" + depth + "]: " + toolName + " → " + (result != null && result.length() > 200 ? result.substring(0, 200) + "..." : result));
                                     callback.onToolCall(toolName, input.toString(), result, isErrorResult(result));

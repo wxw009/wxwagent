@@ -155,3 +155,4 @@ echo  Executable : %DIST%\wxwagent\wxwagent.exe
 echo  Ship the entire %DIST%\wxwagent\ folder to end users.
 echo ============================================================
 endlocal
+    pause

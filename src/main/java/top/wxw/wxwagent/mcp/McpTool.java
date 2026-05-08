@@ -27,4 +27,7 @@ public class McpTool {
 
     /** 输入参数的 JSON Schema。 */
     private McpSchema.JsonSchema inputSchema;
+
+    /** 是否需要人工审批后才能执行（如写文件、执行命令）。 */
+    private boolean requiresApproval = false;
 }

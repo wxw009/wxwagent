@@ -42,6 +42,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import javax.imageio.ImageIO;
 
@@ -694,6 +695,36 @@ public class MainFrame extends JFrame {
                             new ToolCallInfo(toolName, args, result, isError));
                     refreshChat();
                 });
+            }
+
+            @Override
+            public boolean onToolApprovalRequired(String toolName, Map<String, Object> args) {
+                try {
+                    java.util.concurrent.atomic.AtomicBoolean approved = new java.util.concurrent.atomic.AtomicBoolean(false);
+                    SwingUtilities.invokeAndWait(() -> {
+                        StringBuilder argsStr = new StringBuilder();
+                        if (args != null) {
+                            for (Map.Entry<String, Object> e : args.entrySet()) {
+                                String val = String.valueOf(e.getValue());
+                                if (val.length() > 200) val = val.substring(0, 200) + "...";
+                                argsStr.append("  ").append(e.getKey()).append(": ").append(val).append("\n");
+                            }
+                        }
+                        String message = "工具 \"" + toolName + "\" 请求执行，是否允许？\n\n参数:\n" + argsStr;
+                        int choice = JOptionPane.showConfirmDialog(
+                                MainFrame.this,
+                                message,
+                                "工具执行审批 - " + toolName,
+                                JOptionPane.YES_NO_OPTION,
+                                JOptionPane.WARNING_MESSAGE
+                        );
+                        approved.set(choice == JOptionPane.YES_OPTION);
+                    });
+                    return approved.get();
+                } catch (Exception e) {
+                    log.warn("审批弹窗失败，默认拒绝: {}", e.getMessage());
+                    return false;
+                }
             }
 
             @Override

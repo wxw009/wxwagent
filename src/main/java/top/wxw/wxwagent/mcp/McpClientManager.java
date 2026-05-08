@@ -12,6 +12,7 @@ import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
 import top.wxw.wxwagent.mcp.mcpserver.BuiltinMcpProvider;
+import top.wxw.wxwagent.mcp.mcpserver.FileSystemBuiltinMcpProvider;
 import top.wxw.wxwagent.mcp.mcpserver.PlaywrightBuiltinMcpProvider;
 
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,7 @@ public class McpClientManager {
     private final Map<String, BuiltinMcpProvider> builtinProviders = new ConcurrentHashMap<>();
     private final Map<String, String> toolToServer = new ConcurrentHashMap<>();
     private final Map<String, String> builtinToolToProvider = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> toolApprovalRequired = new ConcurrentHashMap<>();
     private volatile String lastError;
 
     /**
@@ -94,6 +96,9 @@ public class McpClientManager {
         if ("playwright".equals(cfg.getBuiltinType())) {
             return new PlaywrightBuiltinMcpProvider();
         }
+        if ("filesystem".equals(cfg.getBuiltinType())) {
+            return new FileSystemBuiltinMcpProvider();
+        }
         throw new IllegalArgumentException("未知的内置 Provider 类型: " + cfg.getBuiltinType());
     }
 
@@ -121,6 +126,7 @@ public class McpClientManager {
         }
         builtinProviders.clear();
         builtinToolToProvider.clear();
+        toolApprovalRequired.clear();
     }
 
     /**
@@ -130,6 +136,7 @@ public class McpClientManager {
         List<McpTool> result = new ArrayList<>();
         toolToServer.clear();
         builtinToolToProvider.clear();
+        toolApprovalRequired.clear();
         for (Map.Entry<String, McpSyncClient> entry : clients.entrySet()) {
             String serverName = entry.getKey();
             McpSyncClient client = entry.getValue();
@@ -159,6 +166,9 @@ public class McpClientManager {
                 for (McpTool tool : provider.listTools()) {
                     result.add(tool);
                     builtinToolToProvider.put(tool.getQualifiedName(), providerName);
+                    if (tool.isRequiresApproval()) {
+                        toolApprovalRequired.put(tool.getQualifiedName(), true);
+                    }
                 }
             } catch (Exception e) {
                 log.warn( "获取内置 tools 失败: " + providerName, e);
@@ -230,6 +240,13 @@ public class McpClientManager {
      */
     public int getConnectedCount() {
         return clients.size() + builtinProviders.size();
+    }
+
+    /**
+     * 检查指定工具是否需要人工审批才能执行。
+     */
+    public boolean isApprovalRequired(String qualifiedName) {
+        return toolApprovalRequired.containsKey(qualifiedName);
     }
 
     /**

@@ -124,9 +124,9 @@ public class ConfigDialog extends JDialog {
 
         addRow(panel, gbc, 0, "配置名称:", nameField);
         addRow(panel, gbc, 1, "协议:", protocolBox);
-        addRow(panel, gbc, 2, "模型名称:", modelField);
+        addRow(panel, gbc, 2, "Base URL:", baseUrlField);
         addRow(panel, gbc, 3, "API Key:", apiKeyField);
-        addRow(panel, gbc, 4, "Base URL:", baseUrlField);
+        addRow(panel, gbc, 4, "模型名称:", modelField);
         addRow(panel, gbc, 5, "流式输出:", streamCheck);
 
         testButton = new JButton("检测连通");
