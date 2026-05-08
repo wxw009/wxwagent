@@ -11,6 +11,8 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
+import top.wxw.wxwagent.mcp.mcpserver.BuiltinMcpProvider;
+import top.wxw.wxwagent.mcp.mcpserver.PlaywrightBuiltinMcpProvider;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -32,7 +34,9 @@ public class McpClientManager {
 
     private final McpJsonMapper jsonMapper = new JacksonMcpJsonMapper(new ObjectMapper());
     private final Map<String, McpSyncClient> clients = new ConcurrentHashMap<>();
+    private final Map<String, BuiltinMcpProvider> builtinProviders = new ConcurrentHashMap<>();
     private final Map<String, String> toolToServer = new ConcurrentHashMap<>();
+    private final Map<String, String> builtinToolToProvider = new ConcurrentHashMap<>();
     private volatile String lastError;
 
     /**
@@ -46,6 +50,10 @@ public class McpClientManager {
         }
         for (McpServerConfig cfg : configs) {
             if (!cfg.isEnabled()) {
+                continue;
+            }
+            if (cfg.isBuiltin()) {
+                connectBuiltin(cfg);
                 continue;
             }
             try {
@@ -69,6 +77,26 @@ public class McpClientManager {
         }
     }
 
+    private void connectBuiltin(McpServerConfig cfg) {
+        try {
+            log.info("正在初始化内置 MCP Provider: " + cfg.getName());
+            BuiltinMcpProvider provider = createBuiltinProvider(cfg);
+            provider.init();
+            builtinProviders.put(cfg.getName(), provider);
+            log.info("内置 MCP Provider 初始化成功: " + cfg.getName());
+        } catch (Exception e) {
+            lastError = "内置 Provider 初始化失败: " + cfg.getName() + "\n" + e.getMessage();
+            log.error("内置 MCP Provider 初始化失败: " + cfg.getName(), e);
+        }
+    }
+
+    private BuiltinMcpProvider createBuiltinProvider(McpServerConfig cfg) {
+        if ("playwright".equals(cfg.getBuiltinType())) {
+            return new PlaywrightBuiltinMcpProvider();
+        }
+        throw new IllegalArgumentException("未知的内置 Provider 类型: " + cfg.getBuiltinType());
+    }
+
     /**
      * 断开所有 MCP Server 连接。
      */
@@ -83,6 +111,16 @@ public class McpClientManager {
         }
         clients.clear();
         toolToServer.clear();
+        for (Map.Entry<String, BuiltinMcpProvider> entry : builtinProviders.entrySet()) {
+            try {
+                entry.getValue().close();
+                log.info("内置 MCP Provider 已关闭: " + entry.getKey());
+            } catch (Exception e) {
+                log.warn( "关闭内置 MCP Provider 失败: " + entry.getKey(), e);
+            }
+        }
+        builtinProviders.clear();
+        builtinToolToProvider.clear();
     }
 
     /**
@@ -91,6 +129,7 @@ public class McpClientManager {
     public List<McpTool> listAllTools() {
         List<McpTool> result = new ArrayList<>();
         toolToServer.clear();
+        builtinToolToProvider.clear();
         for (Map.Entry<String, McpSyncClient> entry : clients.entrySet()) {
             String serverName = entry.getKey();
             McpSyncClient client = entry.getValue();
@@ -113,6 +152,18 @@ public class McpClientManager {
                 log.warn( "获取 tools 失败: " + serverName, e);
             }
         }
+        for (Map.Entry<String, BuiltinMcpProvider> entry : builtinProviders.entrySet()) {
+            String providerName = entry.getKey();
+            BuiltinMcpProvider provider = entry.getValue();
+            try {
+                for (McpTool tool : provider.listTools()) {
+                    result.add(tool);
+                    builtinToolToProvider.put(tool.getQualifiedName(), providerName);
+                }
+            } catch (Exception e) {
+                log.warn( "获取内置 tools 失败: " + providerName, e);
+            }
+        }
         return result;
     }
 
@@ -131,19 +182,31 @@ public class McpClientManager {
                 serverName = qualifiedName.substring(0, dash);
             }
         }
-        McpSyncClient client = clients.get(serverName);
-        if (client == null) {
-            return "错误: MCP Server '" + serverName + "' 未连接";
+        if (serverName != null && clients.containsKey(serverName)) {
+            McpSyncClient client = clients.get(serverName);
+            String toolName = qualifiedName.substring(qualifiedName.indexOf('-') + 1);
+            try {
+                McpSchema.CallToolRequest request = new McpSchema.CallToolRequest(toolName, args);
+                McpSchema.CallToolResult result = client.callTool(request);
+                return extractToolResultText(result);
+            } catch (Exception e) {
+                log.error( "调用 tool 失败: " + qualifiedName, e);
+                return "调用工具失败: " + e.getMessage();
+            }
         }
-        String toolName = qualifiedName.substring(qualifiedName.indexOf('-') + 1);
-        try {
-            McpSchema.CallToolRequest request = new McpSchema.CallToolRequest(toolName, args);
-            McpSchema.CallToolResult result = client.callTool(request);
-            return extractToolResultText(result);
-        } catch (Exception e) {
-            log.error( "调用 tool 失败: " + qualifiedName, e);
-            return "调用工具失败: " + e.getMessage();
+        String providerName = builtinToolToProvider.get(qualifiedName);
+        if (providerName == null) {
+            int dash = qualifiedName.indexOf('-');
+            if (dash > 0) {
+                providerName = qualifiedName.substring(0, dash);
+            }
         }
+        BuiltinMcpProvider provider = providerName != null ? builtinProviders.get(providerName) : null;
+        if (provider != null) {
+            String toolName = qualifiedName.substring(qualifiedName.indexOf('-') + 1);
+            return provider.callTool(toolName, args);
+        }
+        return "错误: MCP Server 或 Provider '" + (serverName != null ? serverName : providerName) + "' 未连接";
     }
 
     /** 从 CallToolResult 中提取文本内容。 */
@@ -166,7 +229,7 @@ public class McpClientManager {
      * 获取当前已连接的 Server 数量。
      */
     public int getConnectedCount() {
-        return clients.size();
+        return clients.size() + builtinProviders.size();
     }
 
     /**

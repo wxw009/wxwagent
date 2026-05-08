@@ -422,8 +422,11 @@ public class ConfigDialog extends JDialog {
         config.getModels().addAll(modelList);
         if (modelList.isEmpty()) {
             config.setActiveModel("");
-        } else if (config.getActiveModel().isEmpty() || config.getActiveModelConfig() == null) {
-            config.setActiveModel(modelList.get(0).getName());
+        } else {
+            boolean exists = modelList.stream().anyMatch(m -> m.getName().equals(config.getActiveModel()));
+            if (!exists) {
+                config.setActiveModel(modelList.get(0).getName());
+            }
         }
         try {
             config.save();

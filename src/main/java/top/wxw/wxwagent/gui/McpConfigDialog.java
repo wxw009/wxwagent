@@ -65,7 +65,7 @@ public class McpConfigDialog extends JDialog {
     private JPanel createLeftPanel() {
         nameListModel = new DefaultListModel<>();
         for (McpServerConfig sc : serverList) {
-            nameListModel.addElement(sc.getName());
+            nameListModel.addElement((sc.isBuiltin() ? "[内置] " : "") + sc.getName());
         }
         nameList = new JList<>(nameListModel);
         nameList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -175,10 +175,11 @@ public class McpConfigDialog extends JDialog {
     }
 
     private void updateTransportFields() {
+        boolean editable = selectedServer != null && !selectedServer.isBuiltin();
         McpServerConfig.TransportType type = (McpServerConfig.TransportType) transportBox.getSelectedItem();
         boolean isStdio = type == McpServerConfig.TransportType.STDIO;
-        commandField.setEnabled(isStdio);
-        urlField.setEnabled(!isStdio);
+        commandField.setEnabled(editable && isStdio);
+        urlField.setEnabled(editable && !isStdio);
     }
 
     private JPanel createButtonPanel() {
@@ -209,15 +210,17 @@ public class McpConfigDialog extends JDialog {
 
     private void saveFormToCurrentServer() {
         if (selectedServer != null) {
-            selectedServer.setName(nameField.getText().trim());
-            selectedServer.setTransport((McpServerConfig.TransportType) transportBox.getSelectedItem());
-            selectedServer.setCommand(commandField.getText().trim());
-            selectedServer.setUrl(urlField.getText().trim());
-            selectedServer.setEnv(parseEnv(envArea.getText()));
+            if (!selectedServer.isBuiltin()) {
+                selectedServer.setName(nameField.getText().trim());
+                selectedServer.setTransport((McpServerConfig.TransportType) transportBox.getSelectedItem());
+                selectedServer.setCommand(commandField.getText().trim());
+                selectedServer.setUrl(urlField.getText().trim());
+                selectedServer.setEnv(parseEnv(envArea.getText()));
+            }
             selectedServer.setEnabled(enabledCheck.isSelected());
             int idx = serverList.indexOf(selectedServer);
             if (idx >= 0) {
-                nameListModel.set(idx, selectedServer.getName());
+                nameListModel.set(idx, (selectedServer.isBuiltin() ? "[内置] " : "") + selectedServer.getName());
             }
         }
     }
@@ -248,6 +251,11 @@ public class McpConfigDialog extends JDialog {
         if (idx < 0) {
             return;
         }
+        McpServerConfig sc = serverList.get(idx);
+        if (sc.isBuiltin()) {
+            JOptionPane.showMessageDialog(this, "内置 MCP Server 无法删除", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
         serverList.remove(idx);
         nameListModel.remove(idx);
         int newIdx = Math.min(idx, serverList.size() - 1);
@@ -268,13 +276,14 @@ public class McpConfigDialog extends JDialog {
 
     private void updateFormState() {
         boolean enabled = selectedServer != null;
-        nameField.setEnabled(enabled);
-        transportBox.setEnabled(enabled);
-        commandField.setEnabled(enabled);
-        urlField.setEnabled(enabled);
-        envArea.setEnabled(enabled);
+        boolean isBuiltin = enabled && selectedServer.isBuiltin();
+        nameField.setEnabled(enabled && !isBuiltin);
+        transportBox.setEnabled(enabled && !isBuiltin);
+        commandField.setEnabled(enabled && !isBuiltin);
+        urlField.setEnabled(enabled && !isBuiltin);
+        envArea.setEnabled(enabled && !isBuiltin);
         enabledCheck.setEnabled(enabled);
-        testButton.setEnabled(enabled);
+        testButton.setEnabled(enabled && !isBuiltin);
     }
 
     private boolean nameExists(String name) {
@@ -303,6 +312,9 @@ public class McpConfigDialog extends JDialog {
                 JOptionPane.showMessageDialog(this,
                         "Server 名称不能为空", "配置不完整", JOptionPane.WARNING_MESSAGE);
                 return;
+            }
+            if (sc.isBuiltin()) {
+                continue;
             }
             if (sc.getTransport() == McpServerConfig.TransportType.STDIO && sc.getCommand().isEmpty()) {
                 JOptionPane.showMessageDialog(this,
@@ -479,6 +491,8 @@ public class McpConfigDialog extends JDialog {
         dst.setUrl(src.getUrl());
         dst.setEnv(src.getEnv() != null ? new HashMap<>(src.getEnv()) : new HashMap<>());
         dst.setEnabled(src.isEnabled());
+        dst.setBuiltin(src.isBuiltin());
+        dst.setBuiltinType(src.getBuiltinType());
         return dst;
     }
 }

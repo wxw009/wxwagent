@@ -61,6 +61,24 @@ if not exist "target\%JAR%" (
 )
 
 echo.
+echo [1.5/4] Downloading Playwright Chromium...
+set "BROWSER_ZIP=playwright-browsers\chromium-win64.zip"
+set "BROWSER_URL=https://playwright.azureedge.net/builds/chromium/1148/chromium-win64.zip"
+
+if exist "%BROWSER_ZIP%" (
+    echo   Found existing %BROWSER_ZIP%
+) else (
+    echo   Downloading from %BROWSER_URL% ...
+    if not exist "playwright-browsers" mkdir "playwright-browsers"
+    powershell -Command "Invoke-WebRequest -Uri '%BROWSER_URL%' -OutFile '%BROWSER_ZIP%' -UseBasicParsing" >nul 2>&1
+    if errorlevel 1 (
+        echo   [WARN] Download failed. Will use system browser as fallback.
+    ) else (
+        echo   Downloaded %BROWSER_ZIP%
+    )
+)
+
+echo.
 echo [2/4] Preparing output directory...
 rem --- preserve user data (.wxwagent) across rebuilds ---
 if exist "%DIST%\wxwagent\.wxwagent" (
@@ -79,11 +97,15 @@ if exist "%DIST%\wxwagent\.wxwagent" (
 if exist "%DIST%" rmdir /s /q "%DIST%"
 mkdir "%DIST%\staging"
 copy /y "target\%JAR%" "%DIST%\staging\" >nul
+if exist "playwright-browsers" (
+    echo   Copying playwright-browsers to staging...
+    xcopy /e /i /y "playwright-browsers" "%DIST%\staging\playwright-browsers\" >nul
+)
 
 echo.
 echo [3/4] Building slim JRE with jlink...
 "%JDK%\bin\jlink.exe" ^
-    --add-modules java.base,java.desktop,java.net.http,java.sql,java.naming,java.management,java.logging,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.unsupported ^
+    --add-modules java.base,java.desktop,java.net.http,java.sql,java.naming,java.management,java.logging,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.unsupported,jdk.zipfs ^
     --no-header-files --no-man-pages --strip-debug --compress=zip-6 ^
     --output "%DIST%\runtime"
 if errorlevel 1 (

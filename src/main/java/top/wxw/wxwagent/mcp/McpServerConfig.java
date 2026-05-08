@@ -29,4 +29,7 @@ public class McpServerConfig {
     private Map<String, String> env = new HashMap<>();
     @Builder.Default
     private boolean enabled = true;
+    @Builder.Default
+    private boolean builtin = false;
+    private String builtinType;
 }

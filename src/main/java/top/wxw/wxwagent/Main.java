@@ -24,8 +24,14 @@ public class Main {
             // 延后创建主窗口，让启动页先绘制
             SwingUtilities.invokeLater(() -> {
                 MainFrame frame = new MainFrame();
-                splash.dispose();
-                frame.setVisible(true);
+                // 在后台线程中初始化 MCP，避免阻塞启动页和 UI
+                new Thread(() -> {
+                    frame.initializeMcp();
+                    SwingUtilities.invokeLater(() -> {
+                        splash.dispose();
+                        frame.setVisible(true);
+                    });
+                }, "mcp-init").start();
             });
         });
     }

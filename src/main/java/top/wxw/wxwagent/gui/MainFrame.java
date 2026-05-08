@@ -110,7 +110,6 @@ public class MainFrame extends JFrame {
         sessions = new ArrayList<>();
 
         mcpClientManager = new McpClientManager();
-        mcpClientManager.connectAll(config.getMcpServers());
         agent.setMcpClientManager(mcpClientManager);
 
         setTitle("wxwagent - AI Agent");
@@ -133,6 +132,12 @@ public class MainFrame extends JFrame {
 
         loadHistorySessions();
         createNewSession();
+    }
+
+    /** 初始化 MCP 连接（应在后台线程调用，避免阻塞 UI）。 */
+    public void initializeMcp() {
+        mcpClientManager.connectAll(config.getMcpServers());
+        SwingUtilities.invokeLater(this::updateStatusLabel);
     }
 
     /** 创建顶部菜单栏。 */
