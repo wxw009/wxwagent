@@ -4,181 +4,186 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import top.wxw.wxwagent.config.Config;
-import top.wxw.wxwagent.config.ModelConfig;
-import top.wxw.wxwagent.config.Protocol;
+import javafx.application.Platform;
+import javafx.concurrent.Task;
+import javafx.geometry.Insets;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
 import lombok.extern.slf4j.Slf4j;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import java.awt.*;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import top.wxw.wxwagent.config.Config;
+import top.wxw.wxwagent.config.ModelConfig;
+import top.wxw.wxwagent.config.Protocol;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 /**
- * 模型配置管理对话框，支持添加、删除、编辑多个模型配置。
+ * 模型配置管理对话框（JavaFX），支持添加、删除、编辑多个模型配置。
  */
 @Slf4j
-public class ConfigDialog extends JDialog {
+public class ConfigDialog {
 
+    private final Stage stage;
     private final Config config;
     private final List<ModelConfig> modelList;
     private ModelConfig selectedModel;
 
-    private JList<String> nameList;
-    private DefaultListModel<String> nameListModel;
-    private JTextField nameField;
-    private JComboBox<Protocol> protocolBox;
-    private JTextField modelField;
-    private JTextField apiKeyField;
-    private JTextField baseUrlField;
-    private JCheckBox streamCheck;
-    private JButton testButton;
+    private ListView<String> nameList;
+    private TextField nameField;
+    private ComboBox<Protocol> protocolBox;
+    private TextField modelField;
+    private TextField apiKeyField;
+    private TextField baseUrlField;
+    private CheckBox streamCheck;
+    private Button testButton;
 
     private boolean saved = false;
 
-    public ConfigDialog(JFrame parent, Config config) {
-        super(parent, "模型配置管理", true);
+    public ConfigDialog(Config config) {
         this.config = config;
         this.modelList = new ArrayList<>();
         for (ModelConfig mc : config.getModels()) {
             modelList.add(mc.copy());
         }
 
-        setSize(600, 400);
-        setLocationRelativeTo(parent);
-        setLayout(new BorderLayout(10, 10));
-        ((JPanel) getContentPane()).setBorder(new EmptyBorder(10, 10, 10, 10));
+        stage = new Stage();
+        stage.setTitle("模型配置管理");
+        stage.initModality(Modality.APPLICATION_MODAL);
+        stage.setResizable(false);
 
-        add(createLeftPanel(), BorderLayout.WEST);
-        add(createRightPanel(), BorderLayout.CENTER);
-        add(createButtonPanel(), BorderLayout.SOUTH);
+        BorderPane root = new BorderPane();
+        root.setPadding(new Insets(10));
+        root.setLeft(buildLeftPanel());
+        root.setCenter(buildRightPanel());
+        root.setBottom(buildButtonPanel());
+
+        Scene scene = new Scene(root, 600, 400);
+        stage.setScene(scene);
 
         if (!modelList.isEmpty()) {
-            nameList.setSelectedIndex(0);
+            nameList.getSelectionModel().select(0);
             loadModelIntoForm(modelList.get(0));
         } else {
             updateFormState();
         }
     }
 
-    /** 创建左侧模型列表面板。 */
-    private JPanel createLeftPanel() {
-        nameListModel = new DefaultListModel<>();
+    /** 显示对话框并等待结果。 */
+    public Optional<Boolean> showAndWait() {
+        stage.showAndWait();
+        return Optional.of(saved);
+    }
+
+    private VBox buildLeftPanel() {
+        nameList = new ListView<>();
         for (ModelConfig mc : modelList) {
-            nameListModel.addElement(mc.getName());
+            nameList.getItems().add(mc.getName());
         }
-        nameList = new JList<>(nameListModel);
-        nameList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        nameList.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                int idx = nameList.getSelectedIndex();
-                if (idx >= 0 && idx < modelList.size()) {
-                    saveFormToCurrentModel();
-                    selectedModel = modelList.get(idx);
-                    loadModelIntoForm(selectedModel);
-                }
+        nameList.setPrefWidth(140);
+        nameList.getSelectionModel().selectedIndexProperty().addListener((obs, oldIdx, newIdx) -> {
+            int idx = newIdx != null ? newIdx.intValue() : -1;
+            if (idx >= 0 && idx < modelList.size()) {
+                saveFormToCurrentModel();
+                selectedModel = modelList.get(idx);
+                loadModelIntoForm(selectedModel);
             }
         });
 
-        JScrollPane scroll = new JScrollPane(nameList);
-        scroll.setPreferredSize(new Dimension(140, 0));
+        Button addBtn = new Button("添加");
+        addBtn.setMaxWidth(Double.MAX_VALUE);
+        addBtn.setOnAction(e -> addModel());
+        Button delBtn = new Button("删除");
+        delBtn.setMaxWidth(Double.MAX_VALUE);
+        delBtn.setOnAction(e -> deleteModel());
 
-        JButton addBtn = new JButton("添加");
-        addBtn.addActionListener(e -> addModel());
-        JButton delBtn = new JButton("删除");
-        delBtn.addActionListener(e -> deleteModel());
+        GridPane btnRow = new GridPane();
+        btnRow.setHgap(5);
+        btnRow.add(addBtn, 0, 0);
+        btnRow.add(delBtn, 1, 0);
+        btnRow.getColumnConstraints().addAll(
+                new ColumnConstraints(Control.USE_COMPUTED_SIZE, Control.USE_COMPUTED_SIZE, Double.MAX_VALUE, Priority.ALWAYS, null, true),
+                new ColumnConstraints(Control.USE_COMPUTED_SIZE, Control.USE_COMPUTED_SIZE, Double.MAX_VALUE, Priority.ALWAYS, null, true)
+        );
 
-        JPanel btnPanel = new JPanel(new GridLayout(1, 2, 5, 0));
-        btnPanel.add(addBtn);
-        btnPanel.add(delBtn);
-
-        JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setBorder(BorderFactory.createTitledBorder("模型列表"));
-        panel.add(scroll, BorderLayout.CENTER);
-        panel.add(btnPanel, BorderLayout.SOUTH);
-        return panel;
+        VBox box = new VBox(5);
+        TitledPane titled = new TitledPane("模型列表", nameList);
+        titled.setCollapsible(false);
+        box.getChildren().addAll(titled, btnRow);
+        VBox.setVgrow(titled, Priority.ALWAYS);
+        return box;
     }
 
-    /** 创建右侧配置表单面板。 */
-    private JPanel createRightPanel() {
-        nameField = new JTextField(20);
-        protocolBox = new JComboBox<>(Protocol.values());
-        modelField = new JTextField(20);
-        apiKeyField = new JTextField(20);
-        baseUrlField = new JTextField(20);
-        streamCheck = new JCheckBox("流式输出");
+    private VBox buildRightPanel() {
+        nameField = new TextField();
+        protocolBox = new ComboBox<>();
+        protocolBox.getItems().addAll(Protocol.values());
+        modelField = new TextField();
+        apiKeyField = new TextField();
+        baseUrlField = new TextField();
+        streamCheck = new CheckBox("流式输出");
 
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createTitledBorder("配置详情"));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(5, 5, 5, 5);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
+        testButton = new Button("检测连通");
+        testButton.setOnAction(e -> testConnection());
 
-        addRow(panel, gbc, 0, "配置名称:", nameField);
-        addRow(panel, gbc, 1, "协议:", protocolBox);
-        addRow(panel, gbc, 2, "Base URL:", baseUrlField);
-        addRow(panel, gbc, 3, "API Key:", apiKeyField);
-        addRow(panel, gbc, 4, "模型名称:", modelField);
-        addRow(panel, gbc, 5, "流式输出:", streamCheck);
+        GridPane form = new GridPane();
+        form.setHgap(5);
+        form.setVgap(5);
+        form.setPadding(new Insets(5));
 
-        testButton = new JButton("检测连通");
-        testButton.addActionListener(e -> testConnection());
+        addRow(form, 0, "配置名称:", nameField);
+        addRow(form, 1, "协议:", protocolBox);
+        addRow(form, 2, "Base URL:", baseUrlField);
+        addRow(form, 3, "API Key:", apiKeyField);
+        addRow(form, 4, "模型名称:", modelField);
+        addRow(form, 5, "流式输出:", streamCheck);
+        form.add(testButton, 0, 6);
 
-        gbc.gridx = 0;
-        gbc.gridy = 6;
-        gbc.gridwidth = 2;
-        gbc.weighty = 0;
-        gbc.fill = GridBagConstraints.NONE;
-        gbc.anchor = GridBagConstraints.WEST;
-        panel.add(testButton, gbc);
+        // spacer
+        Region spacer = new Region();
+        form.add(spacer, 0, 7);
+        GridPane.setVgrow(spacer, Priority.ALWAYS);
 
-        gbc.gridy = 7;
-        gbc.weighty = 1;
-        gbc.fill = GridBagConstraints.BOTH;
-        panel.add(new JLabel(), gbc);
-
-        return panel;
+        TitledPane titled = new TitledPane("配置详情", form);
+        titled.setCollapsible(false);
+        VBox box = new VBox(titled);
+        VBox.setVgrow(titled, Priority.ALWAYS);
+        return box;
     }
 
-    private void addRow(JPanel panel, GridBagConstraints gbc, int row, String label, JComponent field) {
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weightx = 0;
-        gbc.gridwidth = 1;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(new JLabel(label), gbc);
-        gbc.gridx = 1;
-        gbc.weightx = 1;
-        panel.add(field, gbc);
+    private void addRow(GridPane grid, int row, String labelText, Control field) {
+        Label label = new Label(labelText);
+        grid.add(label, 0, row);
+        grid.add(field, 1, row);
+        field.setMaxWidth(Double.MAX_VALUE);
+        GridPane.setHgrow(field, Priority.ALWAYS);
     }
 
-    /** 创建底部按钮面板。 */
-    private JPanel createButtonPanel() {
-        JButton saveBtn = new JButton("保存");
-        saveBtn.addActionListener(e -> saveConfig());
-        JButton cancelBtn = new JButton("取消");
-        cancelBtn.addActionListener(e -> dispose());
-
-        JPanel panel = new JPanel();
-        panel.add(saveBtn);
-        panel.add(cancelBtn);
-        return panel;
+    private HBox buildButtonPanel() {
+        HBox box = new HBox(5);
+        box.setAlignment(javafx.geometry.Pos.CENTER);
+        Button saveBtn = new Button("保存");
+        saveBtn.setOnAction(e -> saveConfig());
+        Button cancelBtn = new Button("取消");
+        cancelBtn.setOnAction(e -> stage.close());
+        box.getChildren().addAll(saveBtn, cancelBtn);
+        return box;
     }
 
-    /** 将模型数据加载到右侧表单。 */
     private void loadModelIntoForm(ModelConfig mc) {
         selectedModel = mc;
         if (mc != null) {
             nameField.setText(mc.getName());
-            protocolBox.setSelectedItem(mc.getProtocol());
+            protocolBox.setValue(mc.getProtocol());
             modelField.setText(mc.getModel());
             apiKeyField.setText(mc.getApiKey());
             baseUrlField.setText(mc.getBaseUrl());
@@ -187,23 +192,21 @@ public class ConfigDialog extends JDialog {
         updateFormState();
     }
 
-    /** 将表单数据保存到当前选中的模型对象。 */
     private void saveFormToCurrentModel() {
         if (selectedModel != null) {
             selectedModel.setName(nameField.getText().trim());
-            selectedModel.setProtocol((Protocol) protocolBox.getSelectedItem());
+            selectedModel.setProtocol(protocolBox.getValue());
             selectedModel.setModel(modelField.getText().trim());
             selectedModel.setApiKey(apiKeyField.getText().trim());
             selectedModel.setBaseUrl(baseUrlField.getText().trim());
             selectedModel.setStream(streamCheck.isSelected());
             int idx = modelList.indexOf(selectedModel);
             if (idx >= 0) {
-                nameListModel.set(idx, selectedModel.getName());
+                nameList.getItems().set(idx, selectedModel.getName());
             }
         }
     }
 
-    /** 添加一个新的模型配置。 */
     private void addModel() {
         saveFormToCurrentModel();
         int num = modelList.size() + 1;
@@ -216,96 +219,87 @@ public class ConfigDialog extends JDialog {
         mc.setName(name);
         mc.setProtocol(Protocol.OPENAI);
         modelList.add(mc);
-        nameListModel.addElement(name);
-        nameList.setSelectedIndex(modelList.size() - 1);
+        nameList.getItems().add(name);
+        nameList.getSelectionModel().select(modelList.size() - 1);
         loadModelIntoForm(mc);
     }
 
-    /** 删除当前选中的模型配置，至少保留一条。 */
     private void deleteModel() {
-        int idx = nameList.getSelectedIndex();
-        if (idx < 0) {
-            return;
-        }
+        int idx = nameList.getSelectionModel().getSelectedIndex();
+        if (idx < 0) return;
         if (modelList.size() <= 1) {
-            JOptionPane.showMessageDialog(this, "至少保留一个模型配置", "提示", JOptionPane.WARNING_MESSAGE);
+            showAlert(Alert.AlertType.WARNING, "提示", "至少保留一个模型配置");
             return;
         }
         modelList.remove(idx);
-        nameListModel.remove(idx);
+        nameList.getItems().remove(idx);
         int newIdx = Math.min(idx, modelList.size() - 1);
-        nameList.setSelectedIndex(newIdx);
+        nameList.getSelectionModel().select(newIdx);
         if (newIdx >= 0) {
             loadModelIntoForm(modelList.get(newIdx));
         } else {
             selectedModel = null;
-            nameField.setText("");
-            protocolBox.setSelectedIndex(0);
-            modelField.setText("");
-            apiKeyField.setText("");
-            baseUrlField.setText("");
+            nameField.clear();
+            protocolBox.setValue(null);
+            modelField.clear();
+            apiKeyField.clear();
+            baseUrlField.clear();
             streamCheck.setSelected(true);
             updateFormState();
         }
     }
 
-    /** 根据当前是否有选中模型来启用或禁用右侧表单。 */
     private void updateFormState() {
         boolean enabled = selectedModel != null;
-        nameField.setEnabled(enabled);
-        protocolBox.setEnabled(enabled);
-        modelField.setEnabled(enabled);
-        apiKeyField.setEnabled(enabled);
-        baseUrlField.setEnabled(enabled);
-        streamCheck.setEnabled(enabled);
-        testButton.setEnabled(enabled);
+        nameField.setDisable(!enabled);
+        protocolBox.setDisable(!enabled);
+        modelField.setDisable(!enabled);
+        apiKeyField.setDisable(!enabled);
+        baseUrlField.setDisable(!enabled);
+        streamCheck.setDisable(!enabled);
+        testButton.setDisable(!enabled);
     }
 
-    /** 检查配置名称是否已存在。 */
     private boolean nameExists(String name) {
         for (ModelConfig mc : modelList) {
-            if (mc.getName().equals(name)) {
-                return true;
-            }
+            if (mc.getName().equals(name)) return true;
         }
         return false;
     }
 
-    /** 检测当前配置是否能连通 API。 */
     private void testConnection() {
         saveFormToCurrentModel();
         if (selectedModel == null) {
-            JOptionPane.showMessageDialog(this, "请先选择一个模型配置", "提示", JOptionPane.WARNING_MESSAGE);
+            showAlert(Alert.AlertType.WARNING, "提示", "请先选择一个模型配置");
             return;
         }
         String validateMsg = validateModel(selectedModel);
         if (validateMsg != null) {
-            JOptionPane.showMessageDialog(this, validateMsg, "配置不完整", JOptionPane.WARNING_MESSAGE);
+            showAlert(Alert.AlertType.WARNING, "配置不完整", validateMsg);
             return;
         }
 
-        testButton.setEnabled(false);
+        testButton.setDisable(true);
         testButton.setText("检测中...");
         ModelConfig mc = selectedModel.copy();
-        SwingWorker<String, Void> worker = new SwingWorker<>() {
-            @Override
-            protected String doInBackground() {
-                return doTestConnection(mc);
-            }
 
+        Task<String> task = new Task<>() {
             @Override
-            protected void done() {
+            protected String call() { return doTestConnection(mc); }
+            @Override
+            protected void succeeded() {
                 testButton.setText("检测连通");
-                testButton.setEnabled(true);
-                try {
-                    String result = get();
-                    JOptionPane.showMessageDialog(ConfigDialog.this, result, "检测结果", JOptionPane.INFORMATION_MESSAGE);
-                } catch (Exception e) {
-                    JOptionPane.showMessageDialog(ConfigDialog.this, "检测异常: " + e.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
-                }
+                testButton.setDisable(false);
+                showAlert(Alert.AlertType.INFORMATION, "检测结果", getValue());
+            }
+            @Override
+            protected void failed() {
+                testButton.setText("检测连通");
+                testButton.setDisable(false);
+                showAlert(Alert.AlertType.ERROR, "错误", "检测异常: " + getException().getMessage());
             }
         };
-        worker.execute();
+        new Thread(task).start();
     }
 
     private String doTestConnection(ModelConfig mc) {
@@ -313,10 +307,7 @@ public class ConfigDialog extends JDialog {
             ObjectMapper mapper = new ObjectMapper();
             String endpoint = buildEndpoint(mc.getBaseUrl(), mc.getProtocol());
 
-            String bodyStr;
-            String authHeader;
-            String authValue;
-
+            String bodyStr, authHeader, authValue;
             if (mc.getProtocol() == Protocol.OPENAI) {
                 ArrayNode messages = mapper.createArrayNode();
                 messages.add(mapper.createObjectNode().put("role", "user").put("content", "hi"));
@@ -361,30 +352,24 @@ public class ConfigDialog extends JDialog {
                     JsonNode root = mapper.readTree(respBody);
                     JsonNode error = root.get("error");
                     String msg = error != null && error.get("message") != null
-                            ? error.get("message").asText()
-                            : respBody;
+                            ? error.get("message").asText() : respBody;
                     return "连通失败 (" + response.code() + "): " + msg;
                 }
             }
         } catch (Exception e) {
-            log.warn( "检测连通失败", e);
+            log.warn("检测连通失败", e);
             return "连通失败: " + e.getMessage();
         }
     }
 
     private String buildEndpoint(String baseUrl, Protocol protocol) {
         String endpoint = baseUrl.trim();
-        if (!endpoint.endsWith("/")) {
-            endpoint += "/";
-        }
-        if (!endpoint.contains("/v1/") && !endpoint.endsWith("/v1")) {
-            endpoint += "v1/";
-        }
+        if (!endpoint.endsWith("/")) endpoint += "/";
+        if (!endpoint.contains("/v1/") && !endpoint.endsWith("/v1")) endpoint += "v1/";
         endpoint += (protocol == Protocol.OPENAI) ? "chat/completions" : "messages";
         return endpoint;
     }
 
-    /** 校验单个模型配置的字段完整性。 */
     private String validateModel(ModelConfig mc) {
         if (mc.getName().isEmpty()) return "配置名称不能为空";
         if (mc.getModel().isEmpty()) return "模型名称不能为空";
@@ -393,27 +378,22 @@ public class ConfigDialog extends JDialog {
         return null;
     }
 
-    /** 保存所有配置到磁盘。 */
     private void saveConfig() {
         saveFormToCurrentModel();
-        // 校验名称唯一性
         for (int i = 0; i < modelList.size(); i++) {
             for (int j = i + 1; j < modelList.size(); j++) {
                 if (modelList.get(i).getName().equals(modelList.get(j).getName())) {
-                    JOptionPane.showMessageDialog(this,
-                            "配置名称不能重复: " + modelList.get(i).getName(),
-                            "错误", JOptionPane.ERROR_MESSAGE);
+                    showAlert(Alert.AlertType.ERROR, "错误",
+                            "配置名称不能重复: " + modelList.get(i).getName());
                     return;
                 }
             }
         }
-        // 校验字段完整性
         for (ModelConfig mc : modelList) {
             String msg = validateModel(mc);
             if (msg != null) {
-                JOptionPane.showMessageDialog(this,
-                        "配置 [" + mc.getName() + "] " + msg,
-                        "配置不完整", JOptionPane.WARNING_MESSAGE);
+                showAlert(Alert.AlertType.WARNING, "配置不完整",
+                        "配置 [" + mc.getName() + "] " + msg);
                 return;
             }
         }
@@ -424,22 +404,23 @@ public class ConfigDialog extends JDialog {
             config.setActiveModel("");
         } else {
             boolean exists = modelList.stream().anyMatch(m -> m.getName().equals(config.getActiveModel()));
-            if (!exists) {
-                config.setActiveModel(modelList.get(0).getName());
-            }
+            if (!exists) config.setActiveModel(modelList.get(0).getName());
         }
         try {
             config.save();
             saved = true;
-            dispose();
+            stage.close();
         } catch (Exception ex) {
-            log.error( "保存配置失败", ex);
-            JOptionPane.showMessageDialog(this, "保存失败: " + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+            log.error("保存配置失败", ex);
+            showAlert(Alert.AlertType.ERROR, "错误", "保存失败: " + ex.getMessage());
         }
     }
 
-    /** 返回是否成功保存。 */
-    public boolean isSaved() {
-        return saved;
+    private void showAlert(Alert.AlertType type, String title, String message) {
+        Alert alert = new Alert(type, message);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.initOwner(stage);
+        alert.showAndWait();
     }
 }

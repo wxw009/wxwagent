@@ -11,7 +11,7 @@
     <packaging>jar</packaging>
 
     <name>wxwagent</name>
-    <description>一个交互式 AI Agent GUI 工具，灵感来源于 Claude Code。</description>
+    <description>一个交互式 AI Agent GUI 工具</description>
 
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
@@ -54,9 +54,14 @@
             <version>0.24.0</version>
         </dependency>
         <dependency>
-            <groupId>com.formdev</groupId>
-            <artifactId>flatlaf</artifactId>
-            <version>3.5.4</version>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-controls</artifactId>
+            <version>23.0.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-web</artifactId>
+            <version>23.0.2</version>
         </dependency>
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
@@ -119,6 +124,14 @@
                         </configuration>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.openjfx</groupId>
+                <artifactId>javafx-maven-plugin</artifactId>
+                <version>0.0.8</version>
+                <configuration>
+                    <mainClass>top.wxw.wxwagent.Main</mainClass>
+                </configuration>
             </plugin>
         </plugins>
     </build>

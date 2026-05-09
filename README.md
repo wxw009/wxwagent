@@ -4,7 +4,7 @@
 
 ## 特性
 
-- 交互式 GUI 界面（Swing）
+- 交互式 GUI 界面（JavaFX）
 - 支持多模型配置管理（OpenAI / Anthropic 协议）
 - SSE 流式输出，实时逐字显示 AI 回复（支持 stream 开关）
 - 推理/思考内容展示（如 DeepSeek/Kimi 的 reasoning_content）

@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -807,6 +808,11 @@ public class Agent {
             return CompletableFuture.completedFuture(null);
         }
 
+        // 深度0 且启用流式时，走 SSE 流式路径
+        if (depth == 0 && modelConfig.isStream()) {
+            return toolLoopOpenAIStreaming(messages, toolsArray, modelConfig, callback);
+        }
+
         ObjectNode body = mapper.createObjectNode();
         body.put("model", modelConfig.getModel());
         body.put("stream", false);
@@ -871,7 +877,6 @@ public class Agent {
                                 @SuppressWarnings("unchecked")
                                 Map<String, Object> args = mapper.readValue(arguments, Map.class);
 
-                                // 检查是否需要人工审批
                                 if (mcpClientManager.isApprovalRequired(functionName)
                                         && !callback.onToolApprovalRequired(functionName, args)) {
                                     String cancelMsg = "用户取消了操作: " + functionName + "，会话已中止。";
@@ -928,6 +933,183 @@ public class Agent {
 
     // ---------- MCP Function Calling (Anthropic) ----------
 
+    /** 带流式输出的首轮工具调用（深度0）。流式展示内容，流结束后检测工具调用。 */
+    private CompletableFuture<Void> toolLoopOpenAIStreaming(ArrayNode messages, ArrayNode toolsArray, ModelConfig modelConfig, StreamingCallback callback) {
+        ObjectNode body = mapper.createObjectNode();
+        body.put("model", modelConfig.getModel());
+        body.put("stream", true);
+        body.set("messages", messages);
+        body.set("tools", toolsArray);
+
+        String endpoint = buildEndpoint(modelConfig.getBaseUrl(), Protocol.OPENAI);
+        log.info("OpenAI tool-loop 流式请求体[深度0]: " + body.toString());
+
+        Request okReq = new Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer " + modelConfig.getApiKey())
+                .header("Content-Type", "application/json")
+                .post(RequestBody.create(body.toString(),
+                        MediaType.get("application/json; charset=utf-8")))
+                .build();
+
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        EventSource.Factory factory = EventSources.createFactory(okClient);
+        currentEventSource = factory.newEventSource(okReq, new EventSourceListener() {
+            private boolean finished;
+            private final StringBuilder contentBuf = new StringBuilder();
+            private final StringBuilder reasoningBuf = new StringBuilder();
+            private final Map<Integer, ToolCallAccum> toolCallMap = new LinkedHashMap<>();
+
+            @Override
+            public void onEvent(EventSource es, String id, String type, String data) {
+                if (finished) return;
+                if ("[DONE]".equals(data)) {
+                    finished = true;
+                    handleStreamEnd();
+                    return;
+                }
+                try {
+                    JsonNode root = mapper.readTree(data);
+                    JsonNode choices = root.get("choices");
+                    if (choices == null || !choices.isArray() || choices.isEmpty()) return;
+                    JsonNode delta = choices.get(0).get("delta");
+                    if (delta == null) return;
+
+                    if (delta.has("content")) {
+                        String c = delta.get("content").asText("");
+                        if (!c.isEmpty()) {
+                            contentBuf.append(c);
+                            callback.onChunk(c);
+                        }
+                    }
+                    if (delta.has("reasoning_content")) {
+                        String r = delta.get("reasoning_content").asText("");
+                        if (!r.isEmpty()) {
+                            reasoningBuf.append(r);
+                            callback.onReasoningContent(r);
+                        }
+                    }
+                    if (delta.has("tool_calls")) {
+                        for (JsonNode tc : delta.get("tool_calls")) {
+                            int idx = tc.get("index").asInt();
+                            ToolCallAccum acc = toolCallMap.computeIfAbsent(idx, k -> new ToolCallAccum());
+                            if (tc.has("id") && !tc.get("id").isNull()) acc.id = tc.get("id").asText();
+                            if (tc.has("type") && !tc.get("type").isNull()) acc.type = tc.get("type").asText();
+                            if (tc.has("function")) {
+                                JsonNode func = tc.get("function");
+                                if (func.has("name") && !func.get("name").isNull()) acc.name = func.get("name").asText();
+                                if (func.has("arguments") && !func.get("arguments").isNull())
+                                    acc.args.append(func.get("arguments").asText());
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("解析 SSE 流式 chunk 失败", e);
+                }
+            }
+
+            private void handleStreamEnd() {
+                if (!toolCallMap.isEmpty()) {
+                    // 构建 assistant 消息的 tool_calls
+                    ArrayNode toolCallsNode = mapper.createArrayNode();
+                    for (ToolCallAccum acc : toolCallMap.values()) {
+                        ObjectNode tc = mapper.createObjectNode();
+                        tc.put("id", acc.id);
+                        tc.put("type", acc.type);
+                        ObjectNode func = mapper.createObjectNode();
+                        func.put("name", acc.name);
+                        func.put("arguments", acc.args.toString());
+                        tc.set("function", func);
+                        toolCallsNode.add(tc);
+                    }
+
+                    ObjectNode assistantMsg = mapper.createObjectNode();
+                    assistantMsg.put("role", "assistant");
+                    assistantMsg.put("content", contentBuf.toString());
+                    if (reasoningBuf.length() > 0) {
+                        assistantMsg.put("reasoning_content", reasoningBuf.toString());
+                    }
+                    assistantMsg.set("tool_calls", toolCallsNode);
+                    messages.add(assistantMsg);
+
+                    // 在主线程执行工具调用
+                    CompletableFuture.runAsync(() -> {
+                        for (ToolCallAccum acc : toolCallMap.values()) {
+                            try {
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> args = mapper.readValue(acc.args.toString(), Map.class);
+                                if (mcpClientManager.isApprovalRequired(acc.name)
+                                        && !callback.onToolApprovalRequired(acc.name, args)) {
+                                    String cancelMsg = "用户取消了操作: " + acc.name + "，会话已中止。";
+                                    log.info(cancelMsg);
+                                    callback.onError(cancelMsg);
+                                    future.complete(null);
+                                    return;
+                                }
+                                String result = mcpClientManager.callTool(acc.name, args);
+                                log.info("OpenAI tool-loop 流式工具调用: " + acc.name + " → " + (result != null && result.length() > 200 ? result.substring(0, 200) + "..." : result));
+                                callback.onToolCall(acc.name, acc.args.toString(), result, isErrorResult(result));
+
+                                ObjectNode toolMsg = mapper.createObjectNode();
+                                toolMsg.put("role", "tool");
+                                toolMsg.put("tool_call_id", acc.id);
+                                toolMsg.put("content", result);
+                                messages.add(toolMsg);
+                            } catch (Exception e) {
+                                log.warn("执行工具调用失败: " + acc.name, e);
+                                callback.onToolCall(acc.name, acc.args.toString(), "执行失败: " + e.getMessage(), true);
+                            }
+                        }
+                        // 继续工具循环（深度1，非流式）
+                        toolLoopOpenAI(messages, toolsArray, modelConfig, callback, 1)
+                                .thenRun(() -> future.complete(null))
+                                .exceptionally(e -> { future.completeExceptionally(e); return null; });
+                    }, Runnable::run);
+                } else {
+                    callback.onComplete();
+                    future.complete(null);
+                }
+            }
+
+            @Override
+            public void onClosed(EventSource es) {
+                if (!finished) {
+                    finished = true;
+                    handleStreamEnd();
+                }
+            }
+
+            @Override
+            public void onFailure(EventSource es, Throwable t, okhttp3.Response response) {
+                if (t instanceof CancellationException || t instanceof InterruptedException) {
+                    future.complete(null);
+                    return;
+                }
+                if (response != null) {
+                    try {
+                        String errorBody = response.body() != null ? response.body().string() : "";
+                        log.warn("OpenAI SSE 流式错误: " + response.code() + "\n" + errorBody);
+                        callback.onError("API 错误 (" + response.code() + "): " + extractError(errorBody));
+                    } catch (IOException ex) {
+                        callback.onError("API 错误 (" + response.code() + ")");
+                    }
+                } else {
+                    log.error("OpenAI SSE 流式请求异常", t);
+                    callback.onError("请求异常: " + t.getMessage());
+                }
+                future.completeExceptionally(t);
+            }
+        });
+        return future;
+    }
+
+    private static class ToolCallAccum {
+        String id = "";
+        String type = "function";
+        String name = "";
+        StringBuilder args = new StringBuilder();
+    }
+
     private CompletableFuture<Void> requestAnthropicWithTools(String input, List<String> imagePaths, List<ChatMessage> history, ModelConfig modelConfig, List<McpTool> tools, StreamingCallback callback) {
         try {
             ArrayNode messages = mapper.createArrayNode();
@@ -962,10 +1144,220 @@ public class Agent {
         return toolsArray;
     }
 
+    /** 带流式输出的首轮 Anthropic 工具调用（深度0）。流式展示内容，流结束后检测 tool_use。 */
+    private CompletableFuture<Void> toolLoopAnthropicStreaming(ArrayNode messages, ArrayNode toolsArray, String systemPrompt, ModelConfig modelConfig, StreamingCallback callback) {
+        ObjectNode body = mapper.createObjectNode();
+        body.put("model", modelConfig.getModel());
+        body.put("max_tokens", 4096);
+        body.put("stream", true);
+        if (systemPrompt != null) {
+            body.put("system", systemPrompt);
+        }
+        body.set("messages", messages);
+        body.set("tools", toolsArray);
+
+        String endpoint = buildEndpoint(modelConfig.getBaseUrl(), Protocol.ANTHROPIC);
+        log.info("Anthropic tool-loop 流式请求体[深度0]: " + body.toString());
+
+        Request okReq = new Request.Builder()
+                .url(endpoint)
+                .header("x-api-key", modelConfig.getApiKey())
+                .header("anthropic-version", "2023-06-01")
+                .header("Content-Type", "application/json")
+                .post(RequestBody.create(body.toString(),
+                        MediaType.get("application/json; charset=utf-8")))
+                .build();
+
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        EventSource.Factory factory = EventSources.createFactory(okClient);
+        currentEventSource = factory.newEventSource(okReq, new EventSourceListener() {
+            private boolean finished;
+            private String stopReason;
+            private final StringBuilder contentBuf = new StringBuilder();
+            private final StringBuilder reasoningBuf = new StringBuilder();
+            private final Map<Integer, ToolCallAccum> toolUseMap = new LinkedHashMap<>();
+
+            @Override
+            public void onEvent(EventSource es, String id, String type, String data) {
+                if (finished) return;
+                try {
+                    JsonNode root = mapper.readTree(data);
+                    String eventType = root.get("type").asText("");
+
+                    if ("content_block_start".equals(eventType)) {
+                        JsonNode block = root.get("content_block");
+                        if (block != null) {
+                            int idx = root.get("index").asInt(0);
+                            String blockType = block.get("type").asText("");
+                            if ("tool_use".equals(blockType)) {
+                                ToolCallAccum acc = new ToolCallAccum();
+                                acc.id = block.get("id").asText("");
+                                acc.name = block.get("name").asText("");
+                                toolUseMap.put(idx, acc);
+                            } else if ("thinking".equals(blockType) && block.has("thinking")) {
+                                String thinking = block.get("thinking").asText("");
+                                if (!thinking.isEmpty()) {
+                                    reasoningBuf.append(thinking);
+                                    callback.onReasoningContent(thinking);
+                                }
+                            }
+                        }
+                    } else if ("content_block_delta".equals(eventType)) {
+                        JsonNode delta = root.get("delta");
+                        if (delta != null) {
+                            String deltaType = delta.get("type").asText("");
+                            if ("text_delta".equals(deltaType) && delta.has("text")) {
+                                String text = delta.get("text").asText("");
+                                if (!text.isEmpty()) {
+                                    contentBuf.append(text);
+                                    callback.onChunk(text);
+                                }
+                            } else if ("input_json_delta".equals(deltaType) && delta.has("partial_json")) {
+                                int idx = root.get("index").asInt(0);
+                                ToolCallAccum acc = toolUseMap.get(idx);
+                                if (acc != null) {
+                                    acc.args.append(delta.get("partial_json").asText(""));
+                                }
+                            } else if ("thinking_delta".equals(deltaType) && delta.has("thinking")) {
+                                String thinking = delta.get("thinking").asText("");
+                                if (!thinking.isEmpty()) {
+                                    reasoningBuf.append(thinking);
+                                    callback.onReasoningContent(thinking);
+                                }
+                            }
+                        }
+                    } else if ("message_delta".equals(eventType)) {
+                        JsonNode msgDelta = root.get("delta");
+                        if (msgDelta != null && msgDelta.has("stop_reason")) {
+                            stopReason = msgDelta.get("stop_reason").asText("");
+                        }
+                    } else if ("message_stop".equals(eventType)) {
+                        finished = true;
+                        handleStreamEnd();
+                    }
+                } catch (Exception e) {
+                    log.debug("解析 Anthropic SSE 事件失败", e);
+                }
+            }
+
+            private void handleStreamEnd() {
+                if ("tool_use".equals(stopReason) && !toolUseMap.isEmpty()) {
+                    // 构建 assistant 消息，content 为 content block 数组
+                    ArrayNode contentBlocks = mapper.createArrayNode();
+                    if (contentBuf.length() > 0) {
+                        contentBlocks.add(mapper.createObjectNode()
+                                .put("type", "text")
+                                .put("text", contentBuf.toString()));
+                    }
+                    for (ToolCallAccum acc : toolUseMap.values()) {
+                        ObjectNode toolUseNode = mapper.createObjectNode();
+                        toolUseNode.put("type", "tool_use");
+                        toolUseNode.put("id", acc.id);
+                        toolUseNode.put("name", acc.name);
+                        try {
+                            toolUseNode.set("input", mapper.readTree(acc.args.toString()));
+                        } catch (Exception e) {
+                            toolUseNode.putObject("input");
+                        }
+                        contentBlocks.add(toolUseNode);
+                    }
+
+                    ObjectNode assistantMsg = mapper.createObjectNode();
+                    assistantMsg.put("role", "assistant");
+                    assistantMsg.set("content", contentBlocks);
+                    if (reasoningBuf.length() > 0) {
+                        assistantMsg.put("reasoning_content", reasoningBuf.toString());
+                    }
+                    messages.add(assistantMsg);
+
+                    // 执行工具调用，然后继续循环（深度1，非流式）
+                    CompletableFuture.runAsync(() -> {
+                        ArrayNode resultBlocks = mapper.createArrayNode();
+                        for (ToolCallAccum acc : toolUseMap.values()) {
+                            try {
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> args = mapper.readValue(acc.args.toString(), Map.class);
+                                if (mcpClientManager.isApprovalRequired(acc.name)
+                                        && !callback.onToolApprovalRequired(acc.name, args)) {
+                                    String cancelMsg = "用户取消了操作: " + acc.name + "，会话已中止。";
+                                    log.info(cancelMsg);
+                                    callback.onError(cancelMsg);
+                                    future.complete(null);
+                                    return;
+                                }
+                                String result = mcpClientManager.callTool(acc.name, args);
+                                log.info("Anthropic tool-loop 流式工具调用: " + acc.name + " → " + (result != null && result.length() > 200 ? result.substring(0, 200) + "..." : result));
+                                callback.onToolCall(acc.name, acc.args.toString(), result, isErrorResult(result));
+
+                                resultBlocks.add(mapper.createObjectNode()
+                                        .put("type", "tool_result")
+                                        .put("tool_use_id", acc.id)
+                                        .put("content", result));
+                            } catch (Exception e) {
+                                log.warn("执行工具调用失败: " + acc.name, e);
+                                callback.onToolCall(acc.name, acc.args.toString(), "执行失败: " + e.getMessage(), true);
+                                resultBlocks.add(mapper.createObjectNode()
+                                        .put("type", "tool_result")
+                                        .put("tool_use_id", acc.id)
+                                        .put("content", "执行失败: " + e.getMessage()));
+                            }
+                        }
+                        ObjectNode userMsg = mapper.createObjectNode();
+                        userMsg.put("role", "user");
+                        userMsg.set("content", resultBlocks);
+                        messages.add(userMsg);
+
+                        toolLoopAnthropic(messages, toolsArray, systemPrompt, modelConfig, callback, 1)
+                                .thenRun(() -> future.complete(null))
+                                .exceptionally(e -> { future.completeExceptionally(e); return null; });
+                    }, Runnable::run);
+                } else {
+                    callback.onComplete();
+                    future.complete(null);
+                }
+            }
+
+            @Override
+            public void onClosed(EventSource es) {
+                if (!finished) {
+                    finished = true;
+                    handleStreamEnd();
+                }
+            }
+
+            @Override
+            public void onFailure(EventSource es, Throwable t, okhttp3.Response response) {
+                if (t instanceof CancellationException || t instanceof InterruptedException) {
+                    future.complete(null);
+                    return;
+                }
+                if (response != null) {
+                    try {
+                        String errorBody = response.body() != null ? response.body().string() : "";
+                        log.warn("Anthropic SSE 流式错误: " + response.code() + "\n" + errorBody);
+                        callback.onError("API 错误 (" + response.code() + "): " + extractError(errorBody));
+                    } catch (IOException ex) {
+                        callback.onError("API 错误 (" + response.code() + ")");
+                    }
+                } else {
+                    log.error("Anthropic SSE 流式请求异常", t);
+                    callback.onError("请求异常: " + t.getMessage());
+                }
+                future.completeExceptionally(t);
+            }
+        });
+        return future;
+    }
+
     private CompletableFuture<Void> toolLoopAnthropic(ArrayNode messages, ArrayNode toolsArray, String systemPrompt, ModelConfig modelConfig, StreamingCallback callback, int depth) {
         if (depth > 22) {
             callback.onError("工具调用次数超过上限(22次)");
             return CompletableFuture.completedFuture(null);
+        }
+
+        // 深度0 且启用流式时，走 SSE 流式路径
+        if (depth == 0 && modelConfig.isStream()) {
+            return toolLoopAnthropicStreaming(messages, toolsArray, systemPrompt, modelConfig, callback);
         }
 
         ObjectNode body = mapper.createObjectNode();

@@ -144,8 +144,8 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     private Path tryFindBrowserInDir(Path baseDir) {
+        Path browsersDir = baseDir.resolve("vendor/playwright-browsers");
         try {
-            Path browsersDir = baseDir.resolve("playwright-browsers");
             Path extractedDir = browsersDir.resolve("chromium-" + CHROMIUM_BUILD);
             Path extractedExec = getChromiumExecutable(extractedDir);
             if (extractedExec != null) return extractedExec;
@@ -160,7 +160,7 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
                 if (exec != null) return exec;
             }
         } catch (Exception e) {
-            log.warn("在 {} 查找内置浏览器失败", baseDir, e);
+            log.warn("在 {} 查找内置浏览器失败", browsersDir, e);
         }
         return null;
     }

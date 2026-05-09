@@ -41,8 +41,8 @@ public class SessionStorage {
      *
      * @return 会话列表
      */
-    public static List<MainFrame.Session> loadAll() {
-        List<MainFrame.Session> sessions = new ArrayList<>();
+    public static List<Session> loadAll() {
+        List<Session> sessions = new ArrayList<>();
         Path dir = sessionsDir();
         if (!Files.exists(dir)) {
             return sessions;
@@ -57,7 +57,7 @@ public class SessionStorage {
                     })
                     .collect(Collectors.toList());
             for (Path file : files) {
-                MainFrame.Session session = load(file);
+                Session session = load(file);
                 if (session != null) {
                     sessions.add(session);
                 }
@@ -84,13 +84,13 @@ public class SessionStorage {
      * @param file JSON 文件路径
      * @return 解析后的 Session，失败返回 null
      */
-    private static MainFrame.Session load(Path file) {
+    private static Session load(Path file) {
         try {
             ObjectNode root = (ObjectNode) MAPPER.readTree(file.toFile());
             String fileId = file.getFileName().toString().replace(".json", "");
             String name = root.path("name").asText("会话");
             String createdAt = root.path("createdAt").asText("");
-            MainFrame.Session session = new MainFrame.Session(name, fileId, createdAt);
+            Session session = new Session(name, fileId, createdAt);
 
             ArrayNode messages = (ArrayNode) root.path("messages");
             for (int i = 0; i < messages.size(); i++) {
@@ -107,8 +107,8 @@ public class SessionStorage {
                 }
                 if (!roleStr.isEmpty()) {
                     try {
-                        MainFrame.MessageRole role = MainFrame.MessageRole.valueOf(roleStr);
-                        MainFrame.Message msg = new MainFrame.Message(role, content, msgTime, imagePaths);
+                        MessageRole role = MessageRole.valueOf(roleStr);
+                        Message msg = new Message(role, content, msgTime, imagePaths);
                         if (msgObj.has("reasoningContent")) {
                             msg.setReasoningContent(msgObj.get("reasoningContent").asText(""));
                         }
@@ -130,7 +130,7 @@ public class SessionStorage {
      *
      * @param session 要保存的会话
      */
-    public static void save(MainFrame.Session session) {
+    public static void save(Session session) {
         try {
             ensureDir();
             if (session.getFileId() == null || session.getFileId().isEmpty()) {
@@ -144,7 +144,7 @@ public class SessionStorage {
             root.put("name", session.getName());
             root.put("createdAt", session.getCreatedAt());
             ArrayNode messages = MAPPER.createArrayNode();
-            for (MainFrame.Message msg : session.getMessages()) {
+            for (Message msg : session.getMessages()) {
                 ObjectNode msgObj = MAPPER.createObjectNode();
                 msgObj.put("role", msg.getRole().name());
                 msgObj.put("content", msg.getContent());

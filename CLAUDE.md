@@ -2,7 +2,7 @@
 
 ## 构建 / 打包
 
-改完代码后直接执行 `build-windows.bat` 打包，不要再问。生成 `dist\wxwagent\wxwagent.exe`（jlink 裁剪 JRE + jpackage app-image，最终用户无需 JDK）。
+用户要求时再执行构建。生成 `dist\wxwagent\wxwagent.exe`（jlink 裁剪 JRE + jpackage app-image，最终用户无需 JDK）。
 
 ```bash
 # Git Bash 下执行：

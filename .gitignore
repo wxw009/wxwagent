@@ -22,8 +22,8 @@ dist/
 # Runtime data
 .wxwagent/
 
-# Playwright browsers (downloaded at build time)
-playwright-browsers/
+# Vendor dependencies (auto-downloaded at build time)
+vendor/
 
 # Claude
 .claude/
