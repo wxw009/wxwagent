@@ -16,6 +16,7 @@ public class Message {
     private final String time;
     private List<String> imagePaths;
     private List<ToolCallInfo> toolCalls;
+    private boolean sendToLlm = true;
 
     public Message(MessageRole role, String content, String time) {
         this.role = role;

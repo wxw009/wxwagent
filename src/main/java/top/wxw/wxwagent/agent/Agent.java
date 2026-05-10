@@ -138,7 +138,6 @@ public class Agent {
             for (ChatMessage msg : history) {
                 messages.add(buildOpenAiMessageNode(msg));
             }
-            messages.add(buildOpenAiUserNode(input, imagePaths));
 
             ObjectNode body = mapper.createObjectNode();
             body.put("model", modelConfig.getModel());
@@ -329,7 +328,6 @@ public class Agent {
                 }
                 messages.add(buildAnthropicMessageNode(msg));
             }
-            messages.add(buildAnthropicUserNode(input, imagePaths));
 
             ObjectNode body = mapper.createObjectNode();
             body.put("model", modelConfig.getModel());
@@ -776,7 +774,6 @@ public class Agent {
             for (ChatMessage msg : history) {
                 messages.add(buildOpenAiMessageNode(msg));
             }
-            messages.add(buildOpenAiUserNode(input, imagePaths));
 
             ArrayNode toolsArray = buildOpenAiToolsArray(tools);
             return toolLoopOpenAI(messages, toolsArray, modelConfig, callback, 0);
@@ -1121,7 +1118,6 @@ public class Agent {
                 }
                 messages.add(buildAnthropicMessageNode(msg));
             }
-            messages.add(buildAnthropicUserNode(input, imagePaths));
 
             ArrayNode toolsArray = buildAnthropicToolsArray(tools);
             return toolLoopAnthropic(messages, toolsArray, systemPrompt, modelConfig, callback, 0);

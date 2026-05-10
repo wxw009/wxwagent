@@ -112,6 +112,9 @@ public class SessionStorage {
                         if (msgObj.has("reasoningContent")) {
                             msg.setReasoningContent(msgObj.get("reasoningContent").asText(""));
                         }
+                        if (msgObj.has("sendToLlm")) {
+                            msg.setSendToLlm(msgObj.get("sendToLlm").asBoolean(true));
+                        }
                         session.addMessage(msg);
                     } catch (IllegalArgumentException ex) {
                         log.warn( "未知消息角色: " + roleStr);
@@ -158,6 +161,9 @@ public class SessionStorage {
                         imgArr.add(p);
                     }
                     msgObj.set("images", imgArr);
+                }
+                if (!msg.isSendToLlm()) {
+                    msgObj.put("sendToLlm", false);
                 }
                 messages.add(msgObj);
             }

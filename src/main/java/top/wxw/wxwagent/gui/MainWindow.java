@@ -369,8 +369,8 @@ public class MainWindow {
         sessionListView.getSelectionModel().clearSelection();
         refreshChat();
 
-        appendSystemMessage("欢迎使用 wxwagent!");
-        appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。");
+        appendSystemMessage("欢迎使用 wxwagent!").setSendToLlm(false);
+        appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。").setSendToLlm(false);
     }
 
     private boolean hasUserOrAgentMessage(Session session) {
@@ -629,6 +629,7 @@ public class MainWindow {
 
         ModelConfig modelConfig = config.getActiveModelConfig();
         List<ChatMessage> chatHistory = currentSession.getMessages().stream()
+                .filter(Message::isSendToLlm)
                 .map(m -> {
                     ChatMessage cm = new ChatMessage(toApiRole(m.getRole()), m.getContent());
                     cm.setReasoningContent(m.getReasoningContent());
@@ -909,10 +910,12 @@ public class MainWindow {
     }
 
     /** 追加系统消息。 */
-    private void appendSystemMessage(String msg) {
+    private Message appendSystemMessage(String msg) {
         String time = LocalDateTime.now().format(TIME_FORMATTER);
-        currentSession.addMessage(new Message(MessageRole.SYSTEM, msg, time));
+        Message message = new Message(MessageRole.SYSTEM, msg, time);
+        currentSession.addMessage(message);
         refreshChat();
+        return message;
     }
 
     /** 刷新模型菜单。 */
@@ -1017,8 +1020,8 @@ public class MainWindow {
             currentSession = new Session("新会话");
             sessionListView.getSelectionModel().clearSelection();
             refreshChat();
-            appendSystemMessage("欢迎使用 wxwagent!");
-            appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。");
+            appendSystemMessage("欢迎使用 wxwagent!").setSendToLlm(false);
+            appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。").setSendToLlm(false);
         } else {
             int curIdx = sessions.indexOf(currentSession);
             if (curIdx >= 0) {
