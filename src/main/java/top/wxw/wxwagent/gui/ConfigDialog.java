@@ -14,6 +14,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.MediaType;
+import top.wxw.wxwagent.util.JsonUtils;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -146,11 +147,11 @@ public class ConfigDialog {
         addRow(form, 3, "API Key:", apiKeyField);
         addRow(form, 4, "模型名称:", modelField);
         addRow(form, 5, "流式输出:", streamCheck);
-        form.add(testButton, 0, 6);
+        form.add(testButton, 0, 6, 2, 1);
 
         // spacer
         Region spacer = new Region();
-        form.add(spacer, 0, 7);
+        form.add(spacer, 0, 7, 2, 1);
         GridPane.setVgrow(spacer, Priority.ALWAYS);
 
         TitledPane titled = new TitledPane("配置详情", form);
@@ -304,7 +305,7 @@ public class ConfigDialog {
 
     private String doTestConnection(ModelConfig mc) {
         try {
-            ObjectMapper mapper = new ObjectMapper();
+            ObjectMapper mapper = JsonUtils.MAPPER;
             String endpoint = buildEndpoint(mc.getBaseUrl(), mc.getProtocol());
 
             String bodyStr, authHeader, authValue;

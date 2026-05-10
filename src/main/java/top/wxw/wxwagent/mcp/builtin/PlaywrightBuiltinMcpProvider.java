@@ -1,12 +1,10 @@
-package top.wxw.wxwagent.mcp.mcpserver;
+package top.wxw.wxwagent.mcp.builtin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.playwright.*;
 import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.TimeoutError;
 import com.microsoft.playwright.impl.TargetClosedError;
 import com.microsoft.playwright.options.ScreenshotType;
-import com.microsoft.playwright.options.WaitForSelectorState;
 import com.microsoft.playwright.options.WaitUntilState;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
@@ -27,10 +25,9 @@ import java.util.regex.PatternSyntaxException;
  * 提供基于 accessibility tree ref 定位的浏览器自动化工具能力。
  */
 @Slf4j
-public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
+public class PlaywrightBuiltinMcpProvider extends BaseBuiltinMcpProvider {
 
     private static final String NAME = "Playwright";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String CHROMIUM_BUILD = "1148";
 
     // ── Playwright 实例 ─────────────────────────────────────────────────────
@@ -108,7 +105,7 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 浏览器定位（与之前一致）
+    // 浏览器定位
     // ═══════════════════════════════════════════════════════════════════════════
 
     private Path getAppDir() {
@@ -268,11 +265,10 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 浏览器启动 & Tab 管理（改进版）
+    // 浏览器启动 & Tab 管理
     // ═══════════════════════════════════════════════════════════════════════════
 
     private synchronized void ensureBrowser() {
-        // 检查 browser 是否断开
         if (browser != null && !browser.isConnected()) {
             log.warn("浏览器已断开，重建连接");
             closeAllPages();
@@ -281,10 +277,9 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
             context = null;
             page = null;
         }
-        // 检查 page 是否存活
         if (page != null) {
             try {
-                page.title(); // 探测 page 是否可用
+                page.title();
                 return;
             } catch (Exception e) {
                 log.warn("页面不可用，重建浏览器: {}", e.getMessage());
@@ -298,7 +293,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
             }
         }
 
-        // 主动关闭旧实例
         if (context != null) {
             try { context.close(); } catch (Exception ignored) {}
             context = null;
@@ -326,12 +320,10 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         page = context.newPage();
         page.setDefaultTimeout(30000);
 
-        // Tab 管理
         allPages.clear();
         allPages.add(page);
         activePageIndex = 0;
 
-        // Console / Network 监听
         setupConsoleListener(page);
         setupNetworkListeners(page);
 
@@ -416,16 +408,11 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     // Ref 系统 — 元素定位解析
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /**
-     * 根据 target (ref 字符串) 解析为 Playwright Locator。
-     * 支持的格式：@1, @2, button "Submit", textbox "Search" 等
-     */
     private Locator resolveLocator(String target) {
         if (target == null || target.isEmpty()) {
             throw new IllegalArgumentException("target 不能为空");
         }
 
-        // 尝试 ref 格式: @1, @2 ...
         if (target.startsWith("@")) {
             RefEntry entry = refMap.get(target);
             if (entry != null) {
@@ -434,7 +421,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
             throw new IllegalArgumentException("无效的 ref: " + target + "。请先调用 browser_snapshot 获取最新的页面快照。");
         }
 
-        // 尝试 CSS selector 回退
         try {
             Locator loc = page.locator(target);
             if (loc.count() > 0) {
@@ -445,13 +431,9 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         throw new IllegalArgumentException("无法解析 target: " + target + "。请使用 ref (@1, @2...) 或有效的 CSS selector。");
     }
 
-    /**
-     * 根据 ARIA role 和 name 构建 Locator
-     */
     private Locator buildLocatorByRole(String role, String name) {
         AriaRole ariaRole = mapToAriaRole(role);
         if (ariaRole == null) {
-            // fallback: 使用内部 aria 选择器
             return page.locator("[role=\"" + role + "\"][aria-label=\"" + name + "\"]");
         }
         Page.GetByRoleOptions opts = new Page.GetByRoleOptions();
@@ -514,13 +496,9 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // Snapshot 构建（DOM-based，对齐官方 accessibility tree 格式）
+    // Snapshot 构建
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /**
-     * 获取当前页面 snapshot 文本，自动重建 ref 映射。
-     * Java Playwright 没有 Accessibility API，使用 DOM evaluate 替代。
-     */
     private String buildSnapshotText(Integer depth, Boolean boxes) {
         if (page == null) return "(浏览器未启动)";
         try {
@@ -537,7 +515,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         }
     }
 
-    /** DOM-based snapshot，生成类似 accessibility tree 的 ref 格式输出 */
     @SuppressWarnings("unchecked")
     private void buildDomSnapshot(StringBuilder sb, Integer maxDepth, Boolean includeBoxes) {
         String js = SNAPSHOT_JS;
@@ -575,7 +552,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
             }
             sb.append(" [ref=").append(ref).append("]");
 
-            // 状态标签
             List<String> states = new ArrayList<>();
             if (isTrue(el.get("checked"))) states.add("checked");
             if (isTrue(el.get("disabled"))) states.add("disabled");
@@ -586,7 +562,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
                 sb.append(" [").append(String.join(", ", states)).append("]");
             }
 
-            // value
             Object value = el.get("value");
             if (value != null) {
                 String v = value.toString();
@@ -595,7 +570,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
                 }
             }
 
-            // bounding box
             if (includeBoxes != null && includeBoxes) {
                 Object box = el.get("box");
                 if (box instanceof Map) {
@@ -615,10 +589,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         return false;
     }
 
-    /**
-     * JS 函数：遍历 DOM 查找可交互元素，计算 ARIA role 和 accessible name。
-     * 返回 List<Map>，每个 Map 包含 role, name, tag, level, value, checked, disabled 等字段。
-     */
     private static final String SNAPSHOT_JS = "() => {\n" +
             "  const result = [];\n" +
             "  const selectors = 'a[href],button,input,select,textarea,[role],[tabindex]:not([tabindex=\"-1\"]),h1,h2,h3,h4,h5,h6,summary';\n" +
@@ -761,7 +731,7 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         tools.add(makeTool("browser_select_option", "选择下拉框选项",
                 schemaSelectOption()));
         tools.add(makeTool("browser_press_key", "在页面上按键",
-                schemaOne("key", "string", "按键名称，如 Enter, Tab, Escape, ArrowLeft, a", true)));
+                schema("key", "string", "按键名称，如 Enter, Tab, Escape, ArrowLeft, a", true)));
         tools.add(makeTool("browser_press", "在元素上按键 (deprecated, use browser_press_key)",
                 schemaTwo("selector", "string", "CSS 选择器（可选，默认 body）", false,
                         "key", "string", "按键名称", true)));
@@ -801,7 +771,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     @Override
     public String callTool(String toolName, Map<String, Object> args) {
         try {
-            // 需要浏览器启动的工具
             return switch (toolName) {
                 case "browser_navigate"          -> doNavigate(args);
                 case "browser_navigate_back",
@@ -876,7 +845,7 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 工具实现 — 交互（ref-based 定位）
+    // 工具实现 — 交互
     // ═══════════════════════════════════════════════════════════════════════════
 
     private String doClick(Map<String, Object> args) {
@@ -912,12 +881,9 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     private String doType(Map<String, Object> args) {
-        // browser_type: target/element/text/submit/slowly
-        // browser_fill (deprecated): selector/value
         String target = str(args, "target");
         String text = str(args, "text");
 
-        // fallback: browser_fill 旧参数
         if (target == null || target.isEmpty()) target = str(args, "selector");
         if (text == null || text.isEmpty()) text = str(args, "value");
         if (target == null || target.isEmpty()) return "错误: 缺少参数 target";
@@ -945,7 +911,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         if (target == null || target.isEmpty()) target = str(args, "selector");
         if (target == null || target.isEmpty()) return "错误: 缺少参数 target";
 
-        // values: 数组或单个字符串
         Object valuesObj = args.get("values");
         String[] values;
         if (valuesObj instanceof List<?> list) {
@@ -953,7 +918,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         } else if (valuesObj != null) {
             values = new String[]{valuesObj.toString()};
         } else {
-            // fallback: 旧参数 value
             String v = str(args, "value");
             if (v == null || v.isEmpty()) return "错误: 缺少参数 values 或 value";
             values = new String[]{v};
@@ -965,8 +929,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     private String doPressKey(Map<String, Object> args) {
-        // browser_press_key: key (无 selector)
-        // browser_press (deprecated): selector + key
         String key = str(args, "key");
         if (key == null || key.isEmpty()) return "错误: 缺少参数 key";
 
@@ -1044,7 +1006,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         String target = str(args, "target");
 
         if (target != null && !target.isEmpty()) {
-            // 聚焦特定元素的 snapshot
             try {
                 Locator loc = resolveLocator(target);
                 String name = loc.textContent();
@@ -1120,7 +1081,7 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
                 case "error" -> msg.contains("[error]");
                 case "warning" -> msg.contains("[error]") || msg.contains("[warning]");
                 case "debug" -> true;
-                default -> !msg.contains("[debug]"); // info: exclude debug
+                default -> !msg.contains("[debug]");
             };
             if (include) filtered.add(msg);
         }
@@ -1219,7 +1180,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     private String listTabs() {
-        // 同步 allPages 和实际 context.pages()
         List<Page> actualPages = context.pages();
         allPages.clear();
         allPages.addAll(actualPages);
@@ -1314,38 +1274,12 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         consoleMessages.clear();
     }
 
-    private static String str(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v == null ? null : v.toString();
-    }
-
-    private static String str(Map<String, Object> args, String key, String defaultValue) {
-        String v = str(args, key);
-        return v != null ? v : defaultValue;
-    }
-
-    private static boolean bool(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v instanceof Boolean b) return b;
-        if (v instanceof String s) return s.equalsIgnoreCase("true");
-        return false;
-    }
-
     private static Boolean boolOrNull(Map<String, Object> args, String key) {
         Object v = args.get(key);
         if (v instanceof Boolean b) return b;
         if (v instanceof String s) {
             if ("true".equalsIgnoreCase(s)) return true;
             if ("false".equalsIgnoreCase(s)) return false;
-        }
-        return null;
-    }
-
-    private static Number num(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v instanceof Number n) return n;
-        if (v instanceof String s) {
-            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {}
         }
         return null;
     }
@@ -1396,58 +1330,9 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // McpTool 构造器 / Schema 工厂
+    // Playwright 专用的 Schema 工厂方法
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private McpTool makeTool(String name, String description, McpSchema.JsonSchema schema) {
-        McpTool mt = new McpTool();
-        mt.setServerName(NAME);
-        mt.setOriginalName(name);
-        mt.setQualifiedName(NAME + "-" + name);
-        mt.setDescription(description);
-        mt.setInputSchema(schema);
-        return mt;
-    }
-
-    private static McpSchema.JsonSchema emptySchema() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", new LinkedHashMap<>());
-        return toSchema(map);
-    }
-
-    private static McpSchema.JsonSchema schema(String prop, String type, String desc, boolean required) {
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put(prop, propMap(type, desc));
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", props);
-        if (required) map.put("required", List.of(prop));
-        return toSchema(map);
-    }
-
-    private static McpSchema.JsonSchema schemaOne(String prop, String type, String desc, boolean required) {
-        return schema(prop, type, desc, required);
-    }
-
-    private static McpSchema.JsonSchema schemaTwo(String p1, String t1, String d1, boolean r1,
-                                                   String p2, String t2, String d2, boolean r2) {
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put(p1, propMap(t1, d1));
-        props.put(p2, propMap(t2, d2));
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", props);
-        List<String> req = new ArrayList<>();
-        if (r1) req.add(p1);
-        if (r2) req.add(p2);
-        if (!req.isEmpty()) map.put("required", req);
-        return toSchema(map);
-    }
-
-    /**
-     * 构建 element + target 定位 schema（对齐官方 elementSchema）
-     */
     private SchemaBuilder schemaElementTarget(String elementKey, String elementDesc,
                                               String targetKey, String targetDesc, boolean targetRequired) {
         Map<String, Object> props = new LinkedHashMap<>();
@@ -1456,33 +1341,6 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         List<String> req = new ArrayList<>();
         req.add(targetKey);
         return new SchemaBuilder(props, req);
-    }
-
-    private static class SchemaBuilder {
-        final Map<String, Object> props;
-        final List<String> required;
-        final Map<String, Object> extras = new LinkedHashMap<>();
-
-        SchemaBuilder(Map<String, Object> props, List<String> required) {
-            this.props = props;
-            this.required = required;
-        }
-
-        SchemaBuilder withExtra(String name, String type, String desc, boolean req) {
-            extras.put(name, propMap(type, desc));
-            if (req) required.add(name);
-            return this;
-        }
-
-        McpSchema.JsonSchema build() {
-            Map<String, Object> allProps = new LinkedHashMap<>(props);
-            allProps.putAll(extras);
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("type", "object");
-            map.put("properties", allProps);
-            if (!required.isEmpty()) map.put("required", required);
-            return toSchema(map);
-        }
     }
 
     private McpSchema.JsonSchema schemaType() {
@@ -1587,24 +1445,5 @@ public class PlaywrightBuiltinMcpProvider implements BuiltinMcpProvider {
         map.put("properties", props);
         map.put("required", List.of("action"));
         return toSchema(map);
-    }
-
-    private static Map<String, Object> propMap(String type, String desc) {
-        Map<String, Object> p = new LinkedHashMap<>();
-        p.put("type", type);
-        p.put("description", desc);
-        return p;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static McpSchema.JsonSchema toSchema(Map<String, Object> map) {
-        try {
-            return MAPPER.convertValue(map, McpSchema.JsonSchema.class);
-        } catch (Exception e) {
-            log.warn("无法转换 JsonSchema，回退到 Map", e);
-            return new McpSchema.JsonSchema((String) map.get("type"),
-                    (Map<String, Object>) map.get("properties"),
-                    (List<String>) map.get("required"), null, null, null);
-        }
     }
 }

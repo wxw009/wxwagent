@@ -1,5 +1,7 @@
 package top.wxw.wxwagent.config;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -10,6 +12,7 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class ModelConfig {
     private String name = "";
     private Protocol protocol = Protocol.OPENAI;
@@ -19,6 +22,7 @@ public class ModelConfig {
     private boolean stream = true;
 
     /** 检查当前配置是否填写完整。 */
+    @JsonIgnore
     public boolean isValid() {
         return name != null && !name.isEmpty()
                 && protocol != null

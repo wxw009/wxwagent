@@ -1,4 +1,4 @@
-package top.wxw.wxwagent.gui;
+package top.wxw.wxwagent.model;
 
 import lombok.Getter;
 
@@ -13,6 +13,7 @@ public class Session {
     private final List<Message> messages;
     private String fileId;
     private String createdAt;
+    private String systemPrompt; // 选用的系统提示词内容，null=无
 
     public Session(String name) {
         this.name = name;
@@ -42,5 +43,9 @@ public class Session {
 
     public void setCreatedAt(String createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public void setSystemPrompt(String systemPrompt) {
+        this.systemPrompt = systemPrompt;
     }
 }

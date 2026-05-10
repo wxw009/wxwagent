@@ -1,10 +1,11 @@
-package top.wxw.wxwagent.gui;
+package top.wxw.wxwagent.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import top.wxw.wxwagent.util.JsonUtils;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -20,7 +21,7 @@ import java.util.stream.Stream;
  */
 @Slf4j
 public class SessionStorage {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonUtils.MAPPER;
 
     /** 获取会话存储目录路径。 */
     private static Path sessionsDir() {
@@ -91,6 +92,10 @@ public class SessionStorage {
             String name = root.path("name").asText("会话");
             String createdAt = root.path("createdAt").asText("");
             Session session = new Session(name, fileId, createdAt);
+            String sp = root.path("systemPrompt").asText(null);
+            if (sp != null && !sp.isEmpty()) {
+                session.setSystemPrompt(sp);
+            }
 
             ArrayNode messages = (ArrayNode) root.path("messages");
             for (int i = 0; i < messages.size(); i++) {
@@ -146,6 +151,9 @@ public class SessionStorage {
             ObjectNode root = MAPPER.createObjectNode();
             root.put("name", session.getName());
             root.put("createdAt", session.getCreatedAt());
+            if (session.getSystemPrompt() != null && !session.getSystemPrompt().isEmpty()) {
+                root.put("systemPrompt", session.getSystemPrompt());
+            }
             ArrayNode messages = MAPPER.createArrayNode();
             for (Message msg : session.getMessages()) {
                 ObjectNode msgObj = MAPPER.createObjectNode();

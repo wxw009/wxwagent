@@ -1,6 +1,5 @@
-package top.wxw.wxwagent.mcp.mcpserver;
+package top.wxw.wxwagent.mcp.builtin;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
 import top.wxw.wxwagent.mcp.McpTool;
@@ -13,17 +12,15 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import java.util.stream.Stream;
 
 /**
  * 内置文件系统 + 命令执行 MCP Provider。
  * 提供文件读写、搜索和 shell 命令执行能力。
  */
 @Slf4j
-public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
+public class FileSystemBuiltinMcpProvider extends BaseBuiltinMcpProvider {
 
     private static final String NAME = "FileSystem";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Path PROJECT_DIR = Paths.get(System.getProperty("user.dir")).normalize().toAbsolutePath();
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -120,14 +117,15 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         if (Files.isDirectory(filePath)) {
             return "错误: 路径是目录，不是文件: " + filePath;
         }
-        // 检查文件大小，超过 1MB 警告
         long size = Files.size(filePath);
         if (size > 1_048_576) {
             log.warn("文件较大 ({} bytes)，仅读取前 1MB: {}", size, filePath);
         }
 
-        int offset = num(args, "offset").intValue();
-        int limit = num(args, "limit").intValue();
+        Number nOffset = num(args, "offset");
+        int offset = nOffset != null ? nOffset.intValue() : 0;
+        Number nLimit = num(args, "limit");
+        int limit = nLimit != null ? nLimit.intValue() : 0;
         if (limit <= 0) limit = 2000;
 
         List<String> allLines = Files.readAllLines(filePath);
@@ -198,10 +196,7 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         int count;
         String newContent;
         if (replaceAll) {
-            // replaceAll 场景：用 String.replace 处理字面量替换
             newContent = content.replace(oldStr, newStr);
-            count = (content.length() - newContent.length()) / (oldStr.length() - newStr.length());
-            // 更准确的计算
             count = 0;
             int idx = 0;
             String temp = content;
@@ -238,7 +233,6 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
             return "错误: 目录不存在: " + baseDir;
         }
 
-        // 确保 pattern 以 ** 或 * 开头，如果只是单层通配，添加 **/ 前缀
         String globPattern = pattern;
         if (!pattern.startsWith("**") && !pattern.startsWith("*") && !pattern.startsWith("?")) {
             globPattern = "**/" + pattern;
@@ -265,7 +259,6 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
             }
         });
 
-        // 按修改时间降序排序
         matches.sort((a, b) -> {
             try {
                 return Long.compare(Files.getLastModifiedTime(b).toMillis(),
@@ -294,7 +287,8 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         String basePathStr = str(args, "path");
         String outputMode = str(args, "output_mode", "files_with_matches");
         boolean caseInsensitive = bool(args, "-i");
-        int headLimit = num(args, "head_limit").intValue();
+        Number nHeadLimit = num(args, "head_limit");
+        int headLimit = nHeadLimit != null ? nHeadLimit.intValue() : 0;
 
         if (patternStr == null || patternStr.isBlank()) {
             return "错误: pattern 参数不能为空";
@@ -317,7 +311,6 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
             Files.walkFileTree(baseDir, EnumSet.noneOf(FileVisitOption.class), 20, new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    // 跳过二进制和超大文件
                     try {
                         if (Files.size(file) > 1_048_576) return FileVisitResult.CONTINUE;
                     } catch (IOException e) {
@@ -356,10 +349,9 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
                         if (isContentMode) {
                             fileContent.append(String.format("  %d: %s%n", i + 1, lines.get(i)));
                             if (totalMatches >= headLimit) break outer;
-                        } else if (outputMode.equals("count")) {
-                            // will count per file later
+                        } else if ("count".equals(outputMode)) {
+                            // count per file later
                         } else {
-                            // files_with_matches
                             sb.append(baseDir.relativize(file)).append("\n");
                             continue outer;
                         }
@@ -369,7 +361,7 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
                 if (isContentMode && fileHasMatch) {
                     sb.append(baseDir.relativize(file)).append(":\n");
                     sb.append(fileContent);
-                } else if (outputMode.equals("count") && fileHasMatch) {
+                } else if ("count".equals(outputMode) && fileHasMatch) {
                     long fileCount = lines.stream().filter(l -> regex.matcher(l).find()).count();
                     sb.append(baseDir.relativize(file)).append(": ").append(fileCount).append(" matches\n");
                 }
@@ -394,7 +386,8 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
 
     private String doBashExecute(Map<String, Object> args) throws IOException, InterruptedException {
         String command = str(args, "command");
-        int timeout = num(args, "timeout").intValue();
+        Number nTimeout = num(args, "timeout");
+        int timeout = nTimeout != null ? nTimeout.intValue() : 0;
         @SuppressWarnings("unused")
         String description = str(args, "description");
 
@@ -404,7 +397,6 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         if (timeout <= 0) timeout = 120_000;
         if (timeout > 600_000) timeout = 600_000;
 
-        // 安全检查
         String checkResult = securityCheck(command);
         if (checkResult != null) {
             return checkResult;
@@ -447,35 +439,27 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         return sb.toString();
     }
 
-    /**
-     * 检查命令是否包含危险操作。返回 null 表示安全，否则返回错误消息。
-     */
     private String securityCheck(String command) {
         String lower = command.toLowerCase().trim();
 
-        // fork bomb
         if (lower.contains(":(){ :|:& };:")) {
             throw new SecurityException("禁止执行 fork bomb");
         }
 
-        // 递归删除根目录或用户目录
         if ((lower.contains("rm ") || lower.contains("del ")) &&
                 (lower.contains("-rf") || lower.contains("/s")) &&
                 (lower.contains(" /") || lower.contains(" ~") || lower.contains("/*") || lower.contains("\\*"))) {
             throw new SecurityException("禁止递归删除根目录或用户目录: " + command);
         }
 
-        // 格式化磁盘
         if (lower.matches(".*\\bformat\\b.*[a-z]:.*")) {
             throw new SecurityException("禁止格式化磁盘操作: " + command);
         }
 
-        // dd 写磁盘
         if (lower.contains("dd ") && lower.contains("of=/dev/")) {
             throw new SecurityException("禁止 dd 写入块设备: " + command);
         }
 
-        // 关机/重启
         if (lower.matches(".*\\b(shutdown|reboot|halt|poweroff|init\\s+[06])\\b.*")) {
             throw new SecurityException("禁止系统关机/重启命令: " + command);
         }
@@ -487,7 +471,6 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
     // 路径工具
     // ═══════════════════════════════════════════════════════════════════════════
 
-    /** 将用户输入的路径解析为绝对路径（相对于项目目录）。 */
     private static Path resolvePath(String pathStr) {
         Path p = Paths.get(pathStr);
         if (p.isAbsolute()) {
@@ -496,86 +479,13 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         return PROJECT_DIR.resolve(p).normalize();
     }
 
-    /** 解析路径并验证路径合法性（写操作需人工审批，不再限制目录范围）。 */
     private static Path resolveAndValidateWrite(String pathStr) {
         return resolvePath(pathStr);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 参数提取
+    // FileSystem 专用的 Schema 构建方法
     // ═══════════════════════════════════════════════════════════════════════════
-
-    private static String str(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        return v != null ? v.toString() : null;
-    }
-
-    private static String str(Map<String, Object> args, String key, String defaultValue) {
-        Object v = args.get(key);
-        return v != null ? v.toString() : defaultValue;
-    }
-
-    private static boolean bool(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v instanceof Boolean b) return b;
-        if (v != null) return Boolean.parseBoolean(v.toString());
-        return false;
-    }
-
-    private static Number num(Map<String, Object> args, String key) {
-        Object v = args.get(key);
-        if (v instanceof Number n) return n;
-        if (v != null) {
-            try { return Double.parseDouble(v.toString()); } catch (NumberFormatException e) { /* fall through */ }
-        }
-        return 0;
-    }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Schema 构建工具
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    private McpTool makeTool(String name, String description, McpSchema.JsonSchema schema) {
-        McpTool mt = new McpTool();
-        mt.setServerName(NAME);
-        mt.setOriginalName(name);
-        mt.setQualifiedName(NAME + "-" + name);
-        mt.setDescription(description);
-        mt.setInputSchema(schema);
-        return mt;
-    }
-
-    private static McpSchema.JsonSchema emptySchema() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", new LinkedHashMap<>());
-        return toSchema(map);
-    }
-
-    private static McpSchema.JsonSchema schema(String prop, String type, String desc, boolean required) {
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put(prop, propMap(type, desc));
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", props);
-        if (required) map.put("required", List.of(prop));
-        return toSchema(map);
-    }
-
-    private static McpSchema.JsonSchema schemaTwo(String p1, String t1, String d1, boolean r1,
-                                                   String p2, String t2, String d2, boolean r2) {
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put(p1, propMap(t1, d1));
-        props.put(p2, propMap(t2, d2));
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "object");
-        map.put("properties", props);
-        List<String> req = new ArrayList<>();
-        if (r1) req.add(p1);
-        if (r2) req.add(p2);
-        if (!req.isEmpty()) map.put("required", req);
-        return toSchema(map);
-    }
 
     private static McpSchema.JsonSchema schemaPathOffsetLimit(String pathDesc, boolean pathRequired,
                                                                boolean offsetRequired) {
@@ -634,24 +544,5 @@ public class FileSystemBuiltinMcpProvider implements BuiltinMcpProvider {
         map.put("properties", props);
         map.put("required", List.of("command"));
         return toSchema(map);
-    }
-
-    private static Map<String, Object> propMap(String type, String desc) {
-        Map<String, Object> p = new LinkedHashMap<>();
-        p.put("type", type);
-        p.put("description", desc);
-        return p;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static McpSchema.JsonSchema toSchema(Map<String, Object> map) {
-        try {
-            return MAPPER.convertValue(map, McpSchema.JsonSchema.class);
-        } catch (Exception e) {
-            log.warn("无法转换 JsonSchema，回退到 Map", e);
-            return new McpSchema.JsonSchema((String) map.get("type"),
-                    (Map<String, Object>) map.get("properties"),
-                    (List<String>) map.get("required"), null, null, null);
-        }
     }
 }

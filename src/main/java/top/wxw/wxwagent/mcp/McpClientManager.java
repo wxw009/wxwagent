@@ -11,9 +11,10 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.extern.slf4j.Slf4j;
-import top.wxw.wxwagent.mcp.mcpserver.BuiltinMcpProvider;
-import top.wxw.wxwagent.mcp.mcpserver.FileSystemBuiltinMcpProvider;
-import top.wxw.wxwagent.mcp.mcpserver.PlaywrightBuiltinMcpProvider;
+import top.wxw.wxwagent.mcp.builtin.BuiltinMcpProvider;
+import top.wxw.wxwagent.mcp.builtin.FileSystemBuiltinMcpProvider;
+import top.wxw.wxwagent.mcp.builtin.PlaywrightBuiltinMcpProvider;
+import top.wxw.wxwagent.util.JsonUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -33,7 +34,7 @@ public class McpClientManager {
 
     private static final int INIT_TIMEOUT_SECONDS = 30;
 
-    private final McpJsonMapper jsonMapper = new JacksonMcpJsonMapper(new ObjectMapper());
+    private final McpJsonMapper jsonMapper = new JacksonMcpJsonMapper(JsonUtils.MAPPER);
     private final Map<String, McpSyncClient> clients = new ConcurrentHashMap<>();
     private final Map<String, BuiltinMcpProvider> builtinProviders = new ConcurrentHashMap<>();
     private final Map<String, String> toolToServer = new ConcurrentHashMap<>();

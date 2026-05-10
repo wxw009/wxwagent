@@ -1,20 +1,18 @@
 package top.wxw.wxwagent.config;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import top.wxw.wxwagent.mcp.McpServerConfig;
+import top.wxw.wxwagent.util.JsonUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 应用全局配置管理类，支持多模型配置和当前激活模型切换。
@@ -27,8 +25,7 @@ public class Config {
     private String activeModel = "";
     private final List<ModelConfig> models = new ArrayList<>();
     private final List<McpServerConfig> mcpServers = new ArrayList<>();
-
-    private static final Pattern KV_PATTERN = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
+    private final List<SystemPromptConfig> systemPrompts = new ArrayList<>();
 
     public String getWorkspace() {
         return workspace;
@@ -54,12 +51,17 @@ public class Config {
         return mcpServers;
     }
 
+    public List<SystemPromptConfig> getSystemPrompts() {
+        return systemPrompts;
+    }
+
     /**
      * 获取当前激活的模型配置。
      * 如果未设置或找不到，则返回列表中的第一个配置。
      *
      * @return 当前激活的 ModelConfig，列表为空时返回 null
      */
+    @JsonIgnore
     public ModelConfig getActiveModelConfig() {
         for (ModelConfig m : models) {
             if (m.getName().equals(activeModel)) {
@@ -72,9 +74,6 @@ public class Config {
         return null;
     }
 
-    /**
-     * 获取配置存储目录路径。
-     */
     private static Path configDir() {
         String baseDir = System.getProperty("user.dir");
         if (baseDir == null || baseDir.isEmpty()) {
@@ -83,16 +82,10 @@ public class Config {
         return Paths.get(baseDir, ".wxwagent");
     }
 
-    /**
-     * 获取配置文件路径。
-     */
     private static Path configFile() {
         return configDir().resolve("config.json");
     }
 
-    /**
-     * 确保配置目录存在。
-     */
     public static void ensureDir() throws IOException {
         Files.createDirectories(configDir());
     }
@@ -107,90 +100,53 @@ public class Config {
         Path file = configFile();
         if (Files.exists(file)) {
             try {
-                String content = Files.readString(file, StandardCharsets.UTF_8);
+                ObjectMapper mapper = JsonUtils.MAPPER;
+                JsonNode root = mapper.readTree(file.toFile());
 
-                // 1. 先解析 models 数组，避免后续 KV_PATTERN 误匹配嵌套字段
-                int modelsStart = content.indexOf("\"models\"");
-                if (modelsStart >= 0) {
-                    int arrStart = content.indexOf('[', modelsStart);
-                    int arrEnd = findMatchingBracket(content, arrStart);
-                    if (arrStart >= 0 && arrEnd > arrStart) {
-                        String arrContent = content.substring(arrStart + 1, arrEnd);
-                        List<String> objStrs = splitObjects(arrContent);
-                        for (String obj : objStrs) {
-                            ModelConfig mc = new ModelConfig();
-                            String name = extractString(obj, "name");
-                            String protocol = extractString(obj, "protocol");
-                            String model = extractString(obj, "model");
-                            String apiKey = extractString(obj, "apiKey");
-                            String baseUrl = extractString(obj, "baseUrl");
-                            Boolean stream = extractBoolean(obj, "stream");
-                            if (name != null) mc.setName(name);
-                            if (protocol != null) mc.setProtocol(Protocol.fromString(protocol));
-                            if (model != null) mc.setModel(model);
-                            if (apiKey != null) mc.setApiKey(apiKey);
-                            if (baseUrl != null) mc.setBaseUrl(baseUrl);
-                            if (stream != null) mc.setStream(stream);
-                            cfg.models.add(mc);
+                cfg.workspace = root.path("workspace").asText(".");
+                cfg.activeModel = root.path("activeModel").asText("");
+
+                JsonNode modelsNode = root.path("models");
+                if (modelsNode.isArray()) {
+                    for (JsonNode node : modelsNode) {
+                        try {
+                            cfg.models.add(mapper.treeToValue(node, ModelConfig.class));
+                        } catch (Exception e) {
+                            log.warn("解析模型配置失败: {}", node, e);
                         }
                     }
                 }
 
-                // 2. 解析 mcpServers 数组
-                int mcpStart = content.indexOf("\"mcpServers\"");
-                if (mcpStart >= 0) {
-                    int arrStart = content.indexOf('[', mcpStart);
-                    int arrEnd = findMatchingBracket(content, arrStart);
-                    if (arrStart >= 0 && arrEnd > arrStart) {
-                        String arrContent = content.substring(arrStart + 1, arrEnd);
-                        List<String> objStrs = splitObjects(arrContent);
-                        for (String obj : objStrs) {
-                            McpServerConfig mcp = new McpServerConfig();
-                            String name = extractString(obj, "name");
-                            String transport = extractString(obj, "transport");
-                            String command = extractString(obj, "command");
-                            String url = extractString(obj, "url");
-                            Boolean enabled = extractBoolean(obj, "enabled");
-                            if (name != null) mcp.setName(name);
-                            if (transport != null) {
-                                try {
-                                    mcp.setTransport(McpServerConfig.TransportType.valueOf(transport.toUpperCase()));
-                                } catch (IllegalArgumentException ignored) {
-                                }
-                            }
-                            if (command != null) mcp.setCommand(command);
-                            if (url != null) mcp.setUrl(url);
-                            if (enabled != null) mcp.setEnabled(enabled);
-                            Boolean builtin = extractBoolean(obj, "builtin");
-                            String builtinType = extractString(obj, "builtinType");
-                            if (builtin != null) mcp.setBuiltin(builtin);
-                            if (builtinType != null) mcp.setBuiltinType(builtinType);
-                            // 解析 env 对象
-                            Map<String, String> env = extractStringMap(obj, "env");
-                            if (env != null) mcp.setEnv(env);
-                            cfg.mcpServers.add(mcp);
+                JsonNode mcpNode = root.path("mcpServers");
+                if (mcpNode.isArray()) {
+                    for (JsonNode node : mcpNode) {
+                        try {
+                            cfg.mcpServers.add(mapper.treeToValue(node, McpServerConfig.class));
+                        } catch (Exception e) {
+                            log.warn("解析 MCP 服务器配置失败: {}", node, e);
                         }
                     }
                 }
 
-                // 3. 解析顶层字段（workspace / activeModel）
-                Matcher m = KV_PATTERN.matcher(content);
-                while (m.find()) {
-                    String key = m.group(1);
-                    String value = m.group(2);
-                    switch (key) {
-                        case "workspace" -> cfg.workspace = value;
-                        case "activeModel" -> cfg.activeModel = value;
+                JsonNode spNode = root.path("systemPrompts");
+                if (spNode.isArray()) {
+                    for (JsonNode node : spNode) {
+                        try {
+                            cfg.systemPrompts.add(mapper.treeToValue(node, SystemPromptConfig.class));
+                        } catch (Exception e) {
+                            log.warn("解析系统提示词配置失败: {}", node, e);
+                        }
                     }
                 }
 
-                // 3. 旧版迁移：没有 models 数组时才从旧字段创建默认配置
+                // 旧版迁移：没有 models 数组时才从旧字段创建默认配置
                 if (cfg.models.isEmpty()) {
-                    String model = extractString(content, "model");
-                    String apiKey = extractString(content, "api_key");
-                    if (apiKey == null) apiKey = extractString(content, "apiKey");
-                    String baseUrl = extractString(content, "base_url");
-                    if (baseUrl == null) baseUrl = extractString(content, "baseUrl");
+                    String model = root.path("model").asText(null);
+                    if (model == null) model = root.path("model").asText(null);
+                    String apiKey = root.path("api_key").asText(null);
+                    if (apiKey == null) apiKey = root.path("apiKey").asText(null);
+                    String baseUrl = root.path("base_url").asText(null);
+                    if (baseUrl == null) baseUrl = root.path("baseUrl").asText(null);
                     if (model != null || apiKey != null || baseUrl != null) {
                         ModelConfig mc = new ModelConfig();
                         mc.setName("默认配置");
@@ -202,7 +158,7 @@ public class Config {
                     }
                 }
 
-                // 4. 补全第一个模型的缺失信息
+                // 补全第一个模型的缺失信息
                 if (!cfg.models.isEmpty() && cfg.models.get(0).getName().isEmpty()) {
                     cfg.models.get(0).setName("默认配置");
                     cfg.models.get(0).setProtocol(Protocol.OPENAI);
@@ -236,6 +192,20 @@ public class Config {
                     .enabled(true)
                     .build());
         }
+        // 移除旧版内置提示词（始终从 resources 加载最新内容）
+        cfg.systemPrompts.removeIf(SystemPromptConfig::isBuiltin);
+        try (java.io.InputStream is = Config.class.getClassLoader().getResourceAsStream("default-system-prompt.md")) {
+            if (is != null) {
+                String content = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                SystemPromptConfig builtin = new SystemPromptConfig("默认助手", content.trim());
+                builtin.setBuiltin(true);
+                cfg.systemPrompts.add(0, builtin);
+            } else {
+                log.warn("未找到默认系统提示词资源文件");
+            }
+        } catch (Exception e) {
+            log.warn("加载默认系统提示词失败", e);
+        }
         return cfg;
     }
 
@@ -246,165 +216,14 @@ public class Config {
      */
     public void save() throws IOException {
         ensureDir();
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\n");
-        sb.append("  \"workspace\": \"").append(escapeJson(workspace)).append("\",\n");
-        sb.append("  \"activeModel\": \"").append(escapeJson(activeModel)).append("\",\n");
-        sb.append("  \"models\": [\n");
-        for (int i = 0; i < models.size(); i++) {
-            ModelConfig mc = models.get(i);
-            sb.append("    {\n");
-            sb.append("      \"name\": \"").append(escapeJson(mc.getName())).append("\",\n");
-            sb.append("      \"protocol\": \"").append(escapeJson(mc.getProtocol().name().toLowerCase())).append("\",\n");
-            sb.append("      \"model\": \"").append(escapeJson(mc.getModel())).append("\",\n");
-            sb.append("      \"apiKey\": \"").append(escapeJson(mc.getApiKey())).append("\",\n");
-            sb.append("      \"baseUrl\": \"").append(escapeJson(mc.getBaseUrl())).append("\",\n");
-            sb.append("      \"stream\": ").append(mc.isStream()).append("\n");
-            sb.append("    }");
-            if (i < models.size() - 1) {
-                sb.append(",");
-            }
-            sb.append("\n");
+        // 保存时不写入内置提示词（始终从 resources 加载）
+        List<SystemPromptConfig> builtins = new ArrayList<>(this.systemPrompts);
+        builtins.removeIf(sp -> !sp.isBuiltin());
+        this.systemPrompts.removeIf(SystemPromptConfig::isBuiltin);
+        try {
+            JsonUtils.MAPPER.writerWithDefaultPrettyPrinter().writeValue(configFile().toFile(), this);
+        } finally {
+            this.systemPrompts.addAll(0, builtins);
         }
-        sb.append("  ],\n");
-        sb.append("  \"mcpServers\": [\n");
-        for (int i = 0; i < mcpServers.size(); i++) {
-            McpServerConfig mcp = mcpServers.get(i);
-            sb.append("    {\n");
-            sb.append("      \"name\": \"").append(escapeJson(mcp.getName())).append("\",\n");
-            sb.append("      \"transport\": \"").append(escapeJson(mcp.getTransport() != null ? mcp.getTransport().name() : "STDIO")).append("\",\n");
-            sb.append("      \"command\": \"").append(escapeJson(mcp.getCommand() != null ? mcp.getCommand() : "")).append("\",\n");
-            sb.append("      \"url\": \"").append(escapeJson(mcp.getUrl() != null ? mcp.getUrl() : "")).append("\",\n");
-            sb.append("      \"enabled\": ").append(mcp.isEnabled()).append(",\n");
-            if (mcp.isBuiltin()) {
-                sb.append("      \"builtin\": true,\n");
-                if (mcp.getBuiltinType() != null) {
-                    sb.append("      \"builtinType\": \"").append(escapeJson(mcp.getBuiltinType())).append("\",\n");
-                }
-            }
-            sb.append("      \"env\": {");
-            Map<String, String> env = mcp.getEnv();
-            if (env != null && !env.isEmpty()) {
-                int j = 0;
-                for (Map.Entry<String, String> entry : env.entrySet()) {
-                    sb.append("\"").append(escapeJson(entry.getKey())).append("\": \"").append(escapeJson(entry.getValue())).append("\"");
-                    if (j < env.size() - 1) sb.append(", ");
-                    j++;
-                }
-            }
-            sb.append("}\n");
-            sb.append("    }");
-            if (i < mcpServers.size() - 1) {
-                sb.append(",");
-            }
-            sb.append("\n");
-        }
-        sb.append("  ]\n");
-        sb.append("}\n");
-        Files.writeString(configFile(), sb.toString(), StandardCharsets.UTF_8);
-    }
-
-    /**
-     * 查找与指定 '[' 位置匹配的 ']' 位置。
-     */
-    private static int findMatchingBracket(String content, int openIdx) {
-        if (openIdx < 0 || openIdx >= content.length() || content.charAt(openIdx) != '[') {
-            return -1;
-        }
-        int depth = 1;
-        for (int i = openIdx + 1; i < content.length(); i++) {
-            char c = content.charAt(i);
-            if (c == '[') {
-                depth++;
-            } else if (c == ']') {
-                depth--;
-                if (depth == 0) {
-                    return i;
-                }
-            }
-        }
-        return -1;
-    }
-
-    /**
-     * 从 JSON 字符串中提取指定 key 的值。
-     */
-    private static String extractString(String content, String key) {
-        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
-        Matcher m = p.matcher(content);
-        if (m.find()) {
-            return m.group(1);
-        }
-        return null;
-    }
-
-    /**
-     * 从 JSON 字符串中提取指定 key 的布尔值。
-     */
-    private static Boolean extractBoolean(String content, String key) {
-        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*(true|false)");
-        Matcher m = p.matcher(content);
-        if (m.find()) {
-            return Boolean.parseBoolean(m.group(1));
-        }
-        return null;
-    }
-
-    /**
-     * 从 JSON 字符串中提取指定 key 的嵌套字符串对象 {\"k\":\"v\", ...}。
-     */
-    private static Map<String, String> extractStringMap(String content, String key) {
-        Pattern p = Pattern.compile("\"" + key + "\"\\s*:\\s*\\{(.*?)\\}");
-        Matcher m = p.matcher(content);
-        if (m.find()) {
-            Map<String, String> map = new HashMap<>();
-            String inner = m.group(1);
-            Pattern kv = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
-            Matcher kvm = kv.matcher(inner);
-            while (kvm.find()) {
-                map.put(kvm.group(1), kvm.group(2));
-            }
-            return map;
-        }
-        return null;
-    }
-
-    /**
-     * 将 JSON 数组内容按顶层对象拆分。
-     */
-    private static List<String> splitObjects(String content) {
-        List<String> result = new ArrayList<>();
-        int depth = 0;
-        int start = -1;
-        for (int i = 0; i < content.length(); i++) {
-            char c = content.charAt(i);
-            if (c == '{') {
-                if (depth == 0) {
-                    start = i;
-                }
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0 && start >= 0) {
-                    result.add(content.substring(start, i + 1));
-                    start = -1;
-                }
-            }
-        }
-        return result;
-    }
-
-    /**
-     * 转义 JSON 字符串中的特殊字符。
-     */
-    private static String escapeJson(String s) {
-        if (s == null) {
-            return "";
-        }
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
     }
 }

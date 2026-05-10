@@ -1,4 +1,4 @@
-package top.wxw.wxwagent.gui;
+package top.wxw.wxwagent.model;
 
 import lombok.Getter;
 import lombok.Setter;

@@ -112,6 +112,10 @@ public class McpConfigDialog {
     }
 
     private VBox buildRightPanel() {
+        Label detailTitle = new Label("配置详情");
+        detailTitle.setFont(javafx.scene.text.Font.font("Monospaced", 13));
+        detailTitle.setPadding(new Insets(0, 0, 4, 0));
+
         nameField = new TextField();
         transportBox = new ComboBox<>();
         transportBox.getItems().addAll(McpServerConfig.TransportType.values());
@@ -125,22 +129,12 @@ public class McpConfigDialog {
         enabledCheck = new CheckBox("启用");
         enabledCheck.setSelected(true);
 
-        GridPane form = new GridPane();
-        form.setHgap(5);
-        form.setVgap(5);
-        form.setPadding(new Insets(5));
-
-        addRow(form, 0, "名称:", nameField);
-        addRow(form, 1, "传输方式:", transportBox);
-        addRow(form, 2, "命令:", commandField);
-        addRow(form, 3, "URL:", urlField);
-
-        Label envLabel = new Label("环境变量:");
-        form.add(envLabel, 0, 4);
-        form.add(envArea, 1, 4);
-        GridPane.setVgrow(envArea, Priority.ALWAYS);
-
-        form.add(enabledCheck, 0, 5);
+        HBox nameRow = makeRow("名称:", nameField);
+        HBox transportRow = makeRow("传输方式:", transportBox);
+        HBox commandRow = makeRow("命令:", commandField);
+        HBox urlRow = makeRow("URL:", urlField);
+        HBox envRow = makeRow("环境变量:", envArea);
+        VBox.setVgrow(envRow, Priority.ALWAYS);
 
         testButton = new Button("检测连通");
         testButton.setOnAction(e -> testConnection());
@@ -149,25 +143,26 @@ public class McpConfigDialog {
 
         HBox btnRow = new HBox(5);
         btnRow.getChildren().addAll(testButton, viewToolsBtn);
-        form.add(btnRow, 0, 6);
 
         Region spacer = new Region();
-        form.add(spacer, 0, 7);
-        GridPane.setVgrow(spacer, Priority.ALWAYS);
+        VBox.setVgrow(spacer, Priority.ALWAYS);
 
-        TitledPane titled = new TitledPane("配置详情", form);
-        titled.setCollapsible(false);
-        VBox box = new VBox(titled);
-        VBox.setVgrow(titled, Priority.ALWAYS);
+        VBox box = new VBox(5);
+        box.setPadding(new Insets(5));
+        box.getChildren().addAll(detailTitle, nameRow, transportRow, commandRow,
+                urlRow, envRow, enabledCheck, btnRow, spacer);
+        VBox.setVgrow(envRow, Priority.ALWAYS);
         return box;
     }
 
-    private void addRow(GridPane grid, int row, String labelText, Control field) {
+    private HBox makeRow(String labelText, Control field) {
+        HBox row = new HBox(5);
         Label label = new Label(labelText);
-        grid.add(label, 0, row);
-        grid.add(field, 1, row);
+        label.setMinWidth(55);
+        row.getChildren().addAll(label, field);
         field.setMaxWidth(Double.MAX_VALUE);
-        GridPane.setHgrow(field, Priority.ALWAYS);
+        HBox.setHgrow(field, Priority.ALWAYS);
+        return row;
     }
 
     private void updateTransportFields() {

@@ -33,9 +33,15 @@ import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
 import top.wxw.wxwagent.agent.Agent;
 import top.wxw.wxwagent.agent.StreamingCallback;
+import top.wxw.wxwagent.model.Message;
+import top.wxw.wxwagent.model.MessageRole;
+import top.wxw.wxwagent.model.Session;
+import top.wxw.wxwagent.model.SessionStorage;
+import top.wxw.wxwagent.model.ToolCallInfo;
 import top.wxw.wxwagent.chat.ChatMessage;
 import top.wxw.wxwagent.config.Config;
 import top.wxw.wxwagent.config.ModelConfig;
+import top.wxw.wxwagent.config.SystemPromptConfig;
 import top.wxw.wxwagent.mcp.McpClientManager;
 
 import javax.imageio.ImageIO;
@@ -71,16 +77,18 @@ public class MainWindow {
     private TextArea inputField;
     private Button sendButton;
     private Button imageButton;
-    private Menu modelMenu;
+    private ComboBox<String> modelCombo;
+    private ComboBox<String> systemPromptCombo;
     private Label statusLabel;
     private McpClientManager mcpClientManager;
     private SplitPane splitPane;
+    private Button dividerBtn;
     private StackPane leftRoot;
     private VBox leftExpanded;
     private VBox leftCollapsedPane;
     private boolean leftCollapsed = false;
-    private static final int LEFT_EXPANDED_WIDTH = 200;
-    private static final int LEFT_COLLAPSED_WIDTH = 44;
+    private static final int LEFT_EXPANDED_WIDTH = 220;
+    private static final int LEFT_COLLAPSED_WIDTH = 0;
 
     private volatile boolean isWaiting = false;
     private boolean suppressSessionSelection = false;
@@ -137,9 +145,47 @@ public class MainWindow {
         splitPane.setDividerPositions(0.2);
         SplitPane.setResizableWithParent(leftRoot, false);
 
+        // 分隔线切换按钮 — 叠加层方案，不依赖 SplitPane 内部 skin
+        dividerBtn = new Button("«");
+        dividerBtn.setStyle("-fx-background-radius: 14px; -fx-min-width: 28px; -fx-min-height: 28px; -fx-max-width: 28px; -fx-max-height: 28px; -fx-padding: 0; -fx-font-size: 12px; -fx-background-color: #d0d0d0; -fx-text-fill: #555; -fx-cursor: hand;");
+        dividerBtn.setVisible(false);
+        dividerBtn.setFocusTraversable(false);
+        dividerBtn.setOnMouseClicked(e -> {
+            toggleLeftPanel();
+            e.consume();
+        });
+
+        StackPane dividerOverlay = new StackPane();
+        dividerOverlay.setMaxWidth(40);
+        dividerOverlay.setMinWidth(40);
+        dividerOverlay.setPickOnBounds(true);
+        dividerOverlay.setStyle("-fx-background-color: transparent;");
+        dividerOverlay.getChildren().add(dividerBtn);
+        StackPane.setAlignment(dividerBtn, Pos.CENTER);
+
+        dividerOverlay.setOnMouseEntered(e -> dividerBtn.setVisible(true));
+        dividerOverlay.setOnMouseExited(e -> {
+            if (!dividerOverlay.isHover()) {
+                dividerBtn.setVisible(false);
+            }
+        });
+
+        StackPane centerStack = new StackPane();
+        centerStack.getChildren().addAll(splitPane, dividerOverlay);
+        StackPane.setAlignment(dividerOverlay, Pos.CENTER_LEFT);
+
+        // 监听分隔线位置，同步叠加层位置
+        Runnable syncOverlay = () -> {
+            double pos = splitPane.getDividers().get(0).getPosition();
+            double x = pos * splitPane.getWidth() - 20;
+            dividerOverlay.setTranslateX(Math.max(0, x));
+        };
+        splitPane.getDividers().get(0).positionProperty().addListener((obs, o, n) -> syncOverlay.run());
+        splitPane.widthProperty().addListener((obs, o, n) -> syncOverlay.run());
+
         BorderPane mainRoot = new BorderPane();
         mainRoot.setTop(menuBar);
-        mainRoot.setCenter(splitPane);
+        mainRoot.setCenter(centerStack);
         mainRoot.setPrefSize(1000, 700);
 
         Scene scene = new Scene(mainRoot);
@@ -153,12 +199,12 @@ public class MainWindow {
 
         stage.show();
 
-        // 设置 divider 位置（stage 显示后布局才有效）
         Platform.runLater(() -> {
             splitPane.setDividerPositions((double) LEFT_EXPANDED_WIDTH / stage.getWidth());
         });
 
         updateStatusLabel();
+        refreshModelCombo();
         loadHistorySessions();
         createNewSession();
     }
@@ -172,18 +218,18 @@ public class MainWindow {
         exitItem.setOnAction(e -> Platform.exit());
         fileMenu.getItems().addAll(newSessionItem, new SeparatorMenuItem(), exitItem);
 
-        Menu configMenu = new Menu("配置");
-        MenuItem modelConfigItem = new MenuItem("模型配置");
+        Menu configMenu = new Menu("管理");
+        MenuItem modelConfigItem = new MenuItem("模型");
         modelConfigItem.setOnAction(e -> showConfigDialog());
-        MenuItem mcpConfigItem = new MenuItem("MCP 配置");
+        MenuItem mcpConfigItem = new MenuItem("MCP");
         mcpConfigItem.setOnAction(e -> showMcpConfigDialog());
-        configMenu.getItems().addAll(modelConfigItem, new SeparatorMenuItem(), mcpConfigItem);
-
-        modelMenu = new Menu("模型");
-        refreshModelMenu();
+        MenuItem spConfigItem = new MenuItem("系统提示词");
+        spConfigItem.setOnAction(e -> showSystemPromptDialog());
+        configMenu.getItems().addAll(modelConfigItem, new SeparatorMenuItem(), mcpConfigItem,
+                new SeparatorMenuItem(), spConfigItem);
 
         MenuBar menuBar = new MenuBar();
-        menuBar.getMenus().addAll(fileMenu, configMenu, modelMenu);
+        menuBar.getMenus().addAll(fileMenu, configMenu);
         return menuBar;
     }
 
@@ -199,49 +245,78 @@ public class MainWindow {
             }
         });
 
-        // 展开视图
-        Button collapseBtn = new Button("«");
-        collapseBtn.setTooltip(new Tooltip("收起"));
-        collapseBtn.setFocusTraversable(false);
-        collapseBtn.setOnAction(e -> toggleLeftPanel());
+        // ── 模型选择 ──
+        Label modelLabel = new Label("模型");
+        modelLabel.setFont(Font.font("Monospaced", 11));
+        modelLabel.setTextFill(Color.GRAY);
+        modelCombo = new ComboBox<>();
+        modelCombo.setMaxWidth(Double.MAX_VALUE);
+        modelCombo.setOnAction(e -> {
+            String selected = modelCombo.getSelectionModel().getSelectedItem();
+            if (selected != null) {
+                config.setActiveModel(selected);
+                try { config.save(); } catch (Exception ex) { log.error("保存配置失败", ex); }
+                updateStatusLabel();
+            }
+        });
+        VBox modelBox = new VBox(2);
+        modelBox.getChildren().addAll(modelLabel, modelCombo);
 
+        // ── 系统提示词选择 ──
+        Label promptLabel = new Label("系统提示词");
+        promptLabel.setFont(Font.font("Monospaced", 11));
+        promptLabel.setTextFill(Color.GRAY);
+        systemPromptCombo = new ComboBox<>();
+        systemPromptCombo.setMaxWidth(Double.MAX_VALUE);
+        refreshSystemPromptCombo();
+        systemPromptCombo.setOnAction(e -> {
+            String selected = systemPromptCombo.getSelectionModel().getSelectedItem();
+            if (selected == null || currentSession == null) return;
+            if ("无".equals(selected)) {
+                currentSession.setSystemPrompt(null);
+            } else {
+                for (SystemPromptConfig sp : config.getSystemPrompts()) {
+                    if (sp.getName().equals(selected)) {
+                        currentSession.setSystemPrompt(sp.getPrompt());
+                        break;
+                    }
+                }
+            }
+        });
+        VBox promptBox = new VBox(2);
+        promptBox.getChildren().addAll(promptLabel, systemPromptCombo);
+
+        Separator sep1 = new Separator();
+        sep1.setPadding(new Insets(2, 0, 0, 0));
+
+        // ── 新建会话 ──
         Button newSessionBtn = new Button("+ 新建会话");
         newSessionBtn.setFocusTraversable(false);
         newSessionBtn.setOnAction(e -> createNewSession());
         newSessionBtn.setMaxWidth(Double.MAX_VALUE);
 
-        BorderPane topRow = new BorderPane();
-        topRow.setCenter(newSessionBtn);
-        topRow.setRight(collapseBtn);
+        Separator sep2 = new Separator();
+        sep2.setPadding(new Insets(0, 0, 2, 0));
 
+        // ── 会话记录 ──
         Label title = new Label("会话记录");
-        title.setPadding(new Insets(12, 0, 4, 6));
+        title.setFont(Font.font("Monospaced", 12));
+        title.setTextFill(Color.GRAY);
+        title.setPadding(new Insets(4, 0, 4, 6));
 
-        VBox topBar = new VBox(4);
-        topBar.setPadding(new Insets(4));
-        topBar.getChildren().addAll(topRow, title);
+        VBox topBar = new VBox(2);
+        topBar.setPadding(new Insets(6, 6, 4, 6));
+        topBar.getChildren().addAll(modelBox, promptBox, sep1, newSessionBtn, sep2, title);
 
         leftExpanded = new VBox();
         leftExpanded.getChildren().addAll(topBar, sessionListView);
         VBox.setVgrow(sessionListView, Priority.ALWAYS);
 
-        // 收起视图
-        Button expandBtn = new Button("»");
-        expandBtn.setTooltip(new Tooltip("展开会话栏"));
-        expandBtn.setFocusTraversable(false);
-        expandBtn.setOnAction(e -> toggleLeftPanel());
-
-        Button newSessionIcon = new Button("+");
-        newSessionIcon.setTooltip(new Tooltip("新建会话"));
-        newSessionIcon.setFocusTraversable(false);
-        newSessionIcon.setOnAction(e -> createNewSession());
-
-        leftCollapsedPane = new VBox(8);
-        leftCollapsedPane.setPadding(new Insets(8, 4, 8, 4));
-        leftCollapsedPane.setAlignment(Pos.TOP_CENTER);
+        // 收起视图 — 极窄，仅作为 SplitPane 占位，展开由分隔线按钮控制
+        leftCollapsedPane = new VBox();
         leftCollapsedPane.setMinWidth(LEFT_COLLAPSED_WIDTH);
         leftCollapsedPane.setPrefWidth(LEFT_COLLAPSED_WIDTH);
-        leftCollapsedPane.getChildren().addAll(expandBtn, newSessionIcon);
+        leftCollapsedPane.setStyle("-fx-background-color: #f5f5f5;");
 
         leftRoot = new StackPane(leftExpanded, leftCollapsedPane);
         leftExpanded.setVisible(true);
@@ -258,6 +333,9 @@ public class MainWindow {
         leftCollapsedPane.setManaged(leftCollapsed);
         double width = leftCollapsed ? LEFT_COLLAPSED_WIDTH : LEFT_EXPANDED_WIDTH;
         splitPane.setDividerPositions(width / (splitPane.getWidth() > 0 ? splitPane.getWidth() : 1000));
+        if (dividerBtn != null) {
+            dividerBtn.setText(leftCollapsed ? "»" : "«");
+        }
     }
 
     /** 创建右侧聊天面板。 */
@@ -350,6 +428,51 @@ public class MainWindow {
         return rightPanel;
     }
 
+    /** 刷新系统提示词下拉列表选项。 */
+    private void refreshSystemPromptCombo() {
+        if (systemPromptCombo == null) return;
+        String current = systemPromptCombo.getSelectionModel().getSelectedItem();
+        systemPromptCombo.getItems().clear();
+        systemPromptCombo.getItems().add("无");
+        for (SystemPromptConfig sp : config.getSystemPrompts()) {
+            systemPromptCombo.getItems().add(sp.getName());
+        }
+        if (current != null && systemPromptCombo.getItems().contains(current)) {
+            systemPromptCombo.getSelectionModel().select(current);
+        } else {
+            systemPromptCombo.getSelectionModel().select("无");
+        }
+    }
+
+    /** 根据当前会话状态更新系统提示词选择器。 */
+    private void updateSystemPromptComboState() {
+        if (systemPromptCombo == null || currentSession == null) return;
+        boolean hasUserMsg = currentSession.getMessages().stream()
+                .anyMatch(m -> m.getRole() == MessageRole.USER);
+        systemPromptCombo.setDisable(hasUserMsg);
+
+        String sp = currentSession.getSystemPrompt();
+        if (sp != null && !sp.isEmpty()) {
+            for (SystemPromptConfig spc : config.getSystemPrompts()) {
+                if (spc.getPrompt().equals(sp)) {
+                    systemPromptCombo.getSelectionModel().select(spc.getName());
+                    return;
+                }
+            }
+            systemPromptCombo.getSelectionModel().select("无");
+        } else {
+            systemPromptCombo.getSelectionModel().select("无");
+        }
+    }
+
+    /** 获取内置默认提示词内容。 */
+    private String getBuiltinPromptContent() {
+        for (SystemPromptConfig sp : config.getSystemPrompts()) {
+            if (sp.isBuiltin()) return sp.getPrompt();
+        }
+        return "";
+    }
+
     /** 从磁盘加载所有历史会话。 */
     private void loadHistorySessions() {
         List<Session> history = SessionStorage.loadAll();
@@ -368,6 +491,11 @@ public class MainWindow {
         currentSession = new Session("新会话");
         sessionListView.getSelectionModel().clearSelection();
         refreshChat();
+        if (systemPromptCombo != null) {
+            systemPromptCombo.getSelectionModel().select("默认助手");
+            systemPromptCombo.setDisable(false);
+        }
+        currentSession.setSystemPrompt(getBuiltinPromptContent());
 
         appendSystemMessage("欢迎使用 wxwagent!").setSendToLlm(false);
         appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。").setSendToLlm(false);
@@ -431,6 +559,7 @@ public class MainWindow {
     private void switchSession(int index) {
         currentSession = sessions.get(index);
         refreshChat();
+        updateSystemPromptComboState();
     }
 
     /** 刷新 WebView 聊天显示。 */
@@ -520,79 +649,11 @@ public class MainWindow {
         }
     }
 
-    /** 转义字符串用于 JavaScript 单引号字符串字面量。 */
     private static String escapeForJs(String s) {
         return s.replace("\\", "\\\\")
                 .replace("'", "\\'")
                 .replace("\n", "\\n")
                 .replace("\r", "\\r");
-    }
-
-    private static final Path EMOJI_SVG_DIR = Paths.get("vendor/twemoji-svg").toAbsolutePath();
-    private static final Map<String, String> emojiDataUriCache = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** 从本地 SVG 文件加载 emoji data URI，首次加载后缓存。 */
-    private static String getEmojiDataUri(String codepoint) {
-        return emojiDataUriCache.computeIfAbsent(codepoint, cp -> {
-            try {
-                byte[] bytes = Files.readAllBytes(EMOJI_SVG_DIR.resolve(cp + ".svg"));
-                return "data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(bytes);
-            } catch (IOException e) {
-                return "";
-            }
-        });
-    }
-
-    /** 将文本中的 emoji 字符替换为 Twemoji &lt;img&gt; 标签（内嵌 data URI）。 */
-    static String replaceEmojiInText(String text) {
-        if (text == null || text.isEmpty()) return text;
-        StringBuilder out = new StringBuilder();
-        int len = text.length();
-        for (int i = 0; i < len; i++) {
-            int cp = text.codePointAt(i);
-            if (isEmojiCodePoint(cp)) {
-                int start = i;
-                i += Character.charCount(cp) - 1;
-                while (i + 1 < len) {
-                    int nextCp = text.codePointAt(i + 1);
-                    if (nextCp >= 0xFE00 && nextCp <= 0xFE0F) {
-                        i++;
-                        i += Character.charCount(nextCp) - 1;
-                    } else {
-                        break;
-                    }
-                }
-                String emoji = text.substring(start, i + 1);
-                String codepoint = Integer.toHexString(emoji.codePointAt(0));
-                String dataUri = getEmojiDataUri(codepoint);
-                if (!dataUri.isEmpty()) {
-                    out.append("<img class=\"emoji\" draggable=\"false\" src=\"").append(dataUri)
-                            .append("\" alt=\"").append(emoji).append("\">");
-                } else {
-                    out.append(emoji);
-                }
-            } else {
-                out.appendCodePoint(cp);
-                i += Character.charCount(cp) - 1;
-            }
-        }
-        return out.toString();
-    }
-
-    private static boolean isEmojiCodePoint(int cp) {
-        return (cp >= 0x1F000 && cp <= 0x1FFFF)
-                || (cp >= 0x2600 && cp <= 0x27BF)
-                || (cp >= 0x2300 && cp <= 0x23FF)
-                || (cp >= 0x2B00 && cp <= 0x2BFF)
-                || (cp >= 0x25AA && cp <= 0x25AB)
-                || cp == 0x25B6 || cp == 0x25C0
-                || (cp >= 0x25FB && cp <= 0x25FE)
-                || (cp >= 0x2934 && cp <= 0x2935)
-                || cp == 0xA9 || cp == 0xAE
-                || cp == 0x2122 || cp == 0x2139
-                || cp == 0x24C2
-                || cp == 0x3030 || cp == 0x303D
-                || cp == 0x3297 || cp == 0x3299;
     }
 
     /** 发送用户消息。 */
@@ -628,7 +689,11 @@ public class MainWindow {
         SessionStorage.save(currentSession);
 
         ModelConfig modelConfig = config.getActiveModelConfig();
-        List<ChatMessage> chatHistory = currentSession.getMessages().stream()
+        List<ChatMessage> chatHistory = new ArrayList<>();
+        if (currentSession.getSystemPrompt() != null && !currentSession.getSystemPrompt().isEmpty()) {
+            chatHistory.add(new ChatMessage("system", currentSession.getSystemPrompt()));
+        }
+        currentSession.getMessages().stream()
                 .filter(Message::isSendToLlm)
                 .map(m -> {
                     ChatMessage cm = new ChatMessage(toApiRole(m.getRole()), m.getContent());
@@ -636,7 +701,7 @@ public class MainWindow {
                     cm.setImagePaths(m.getImagePaths());
                     return cm;
                 })
-                .toList();
+                .forEach(chatHistory::add);
 
         agent.process(input, imagePaths, chatHistory, modelConfig, new StreamingCallback() {
             private final String respTime = LocalDateTime.now().format(TIME_FORMATTER);
@@ -796,7 +861,7 @@ public class MainWindow {
             case AGENT -> buildAgentMessageHtml(msg, timeStr, index);
             case SYSTEM -> "<div style='margin-bottom:4px; text-align:center;'>"
                     + "<span style='color:gray;font-size:11px;background:#fafafa;padding:3px 10px;border-radius:12px;'>"
-                    + replaceEmojiInText(escapeHtml(msg.getContent())) + "</span></div>";
+                    + EmojiUtils.replaceEmojiInText(escapeHtml(msg.getContent())) + "</span></div>";
         };
     }
 
@@ -805,12 +870,12 @@ public class MainWindow {
         html.append("<div style='margin-bottom:4px; background:#e8f4fd; padding:6px; border-radius:6px; border-left:4px solid #2196f3;'>");
         html.append("<div style='color:rgb(0,100,200);font-size:13px;font-weight:600;margin-bottom:2px;'>[")
                 .append(timeStr).append("] User</div>");
-        html.append("<div style='color:#333;font-size:15px;'>").append(replaceEmojiInText(escapeHtml(msg.getContent()))).append("</div>");
+        html.append("<div style='color:#333;font-size:15px;'>").append(EmojiUtils.replaceEmojiInText(escapeHtml(msg.getContent()))).append("</div>");
         if (msg.getImagePaths() != null && !msg.getImagePaths().isEmpty()) {
             html.append("<div style='margin-top:4px;'>");
             for (String imgPath : msg.getImagePaths()) {
                 String url = pathToFileUrl(imgPath);
-                html.append("<a href='#' onclick='bridge.onFileLink(\"").append(escapeAttr(url)).append("\")'>")
+                html.append("<a href='#' onclick='bridge.onFileLink(\"").append(escapeHtml(url)).append("\")'>")
                         .append("<img src='").append(url)
                         .append("' width='80' height='80' style='object-fit:cover;border-radius:4px;margin-right:4px;'></a>");
             }
@@ -836,7 +901,7 @@ public class MainWindow {
                     .append(index).append(")' style='font-size:12px; color:#b0a000;'>思考过程 ").append(arrow).append("</span>");
             if (expanded) {
                 agentHtml.append("<div style='margin-top:2px; background:#fffef2; padding:4px 8px; border-left:3px solid #ffc107; font-size:12px; color:#888; border-radius:4px;'>");
-                agentHtml.append(replaceEmojiInText(escapeHtml(msg.getReasoningContent())));
+                agentHtml.append(EmojiUtils.replaceEmojiInText(escapeHtml(msg.getReasoningContent())));
                 agentHtml.append("</div>");
             }
             agentHtml.append("</div>");
@@ -859,25 +924,19 @@ public class MainWindow {
                             .append("; padding:4px 8px; border-left:3px solid ").append(borderColor)
                             .append("; font-size:12px; color:#555; border-radius:4px;'>");
                     agentHtml.append("<div style='color:#888;'>参数: <code>")
-                            .append(replaceEmojiInText(escapeHtml(tc.getArgs()))).append("</code></div>");
+                            .append(EmojiUtils.replaceEmojiInText(escapeHtml(tc.getArgs()))).append("</code></div>");
                     agentHtml.append("<div style='margin-top:2px; white-space:pre-wrap;'>")
-                            .append(replaceEmojiInText(escapeHtml(tc.getResult()))).append("</div>");
+                            .append(EmojiUtils.replaceEmojiInText(escapeHtml(tc.getResult()))).append("</div>");
                     agentHtml.append("</div>");
                 }
                 agentHtml.append("</div>");
             }
         }
 
-        String rendered = replaceEmojiInText(markdownToHtml(msg.getContent()));
+        String rendered = EmojiUtils.replaceEmojiInText(markdownToHtml(msg.getContent()));
         agentHtml.append("<div style='color:#333;font-size:15px;'>").append(rendered).append("</div>");
         agentHtml.append("</div>");
         return agentHtml.toString();
-    }
-
-    /** 转义 HTML 属性值。 */
-    private String escapeAttr(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** 生成 file:// URL。 */
@@ -891,13 +950,17 @@ public class MainWindow {
         return mdRenderer.render(mdParser.parse(markdown));
     }
 
-    /** 转义 HTML 特殊字符。 */
     private String escapeHtml(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;");
+    }
+
+    private String escapeAttr(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** 恢复发送按钮。 */
@@ -918,24 +981,18 @@ public class MainWindow {
         return message;
     }
 
-    /** 刷新模型菜单。 */
-    private void refreshModelMenu() {
-        modelMenu.getItems().clear();
+    /** 刷新模型下拉列表。 */
+    private void refreshModelCombo() {
+        if (modelCombo == null) return;
+        String current = modelCombo.getSelectionModel().getSelectedItem();
+        modelCombo.getItems().clear();
         for (ModelConfig mc : config.getModels()) {
-            CheckMenuItem item = new CheckMenuItem(mc.getName());
-            item.setSelected(mc.getName().equals(config.getActiveModel()));
-            item.setOnAction(e -> {
-                config.setActiveModel(mc.getName());
-                try { config.save(); } catch (Exception ex) { log.error("保存配置失败", ex); }
-                refreshModelMenu();
-                updateStatusLabel();
-            });
-            modelMenu.getItems().add(item);
+            modelCombo.getItems().add(mc.getName());
         }
-        if (config.getModels().isEmpty()) {
-            MenuItem emptyItem = new MenuItem("(无模型配置)");
-            emptyItem.setDisable(true);
-            modelMenu.getItems().add(emptyItem);
+        if (current != null && modelCombo.getItems().contains(current)) {
+            modelCombo.getSelectionModel().select(current);
+        } else {
+            modelCombo.getSelectionModel().select(config.getActiveModel());
         }
         updateStatusLabel();
     }
@@ -964,7 +1021,9 @@ public class MainWindow {
         dialog.showAndWait().ifPresent(saved -> {
             if (saved) {
                 config = Config.load();
-                refreshModelMenu();
+                refreshModelCombo();
+                refreshSystemPromptCombo();
+                updateSystemPromptComboState();
                 updateStatusLabel();
             }
         });
@@ -977,6 +1036,18 @@ public class MainWindow {
             if (saved) {
                 config = Config.load();
                 refreshMcpConnection();
+            }
+        });
+    }
+
+    /** 显示系统提示词管理对话框。 */
+    private void showSystemPromptDialog() {
+        SystemPromptDialog dialog = new SystemPromptDialog(config);
+        dialog.showAndWait().ifPresent(saved -> {
+            if (saved) {
+                config = Config.load();
+                refreshSystemPromptCombo();
+                updateSystemPromptComboState();
             }
         });
     }
@@ -1020,6 +1091,11 @@ public class MainWindow {
             currentSession = new Session("新会话");
             sessionListView.getSelectionModel().clearSelection();
             refreshChat();
+            if (systemPromptCombo != null) {
+                systemPromptCombo.getSelectionModel().select("默认助手");
+                systemPromptCombo.setDisable(false);
+            }
+            currentSession.setSystemPrompt(getBuiltinPromptContent());
             appendSystemMessage("欢迎使用 wxwagent!").setSendToLlm(false);
             appendSystemMessage("在底部输入框输入你的需求，点击发送开始会话。").setSendToLlm(false);
         } else {
